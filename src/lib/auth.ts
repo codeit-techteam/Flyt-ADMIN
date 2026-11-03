@@ -1,7 +1,12 @@
 /**
- * Frontend-only session helper for local demo.
- * Not production security — replace with server-side auth when backend is ready.
+ * Admin session helper.
+ * When NEXT_PUBLIC_API_URL / NEXT_PUBLIC_API_BASE_URL is set, login hits FLYT-Backend.
+ * Demo credentials remain available only when demo mode is on and the API is not configured.
  */
+
+import { isLiveApiConfigured } from "@/config/api";
+import { env } from "@/config/env";
+import { apiRequest, clearTokens, storeTokens } from "@/lib/api-client";
 
 export type SessionUser = {
   name: string;
@@ -13,8 +18,8 @@ const SESSION_KEY = "flyt-admin-session";
 
 /** Demo administrator credentials for local development only. */
 export const DEMO_ADMIN = {
-  email: "admin@flyt.in",
-  password: "Flyt@123",
+  email: "admin@flyt.local",
+  password: "Admin@Flyt2026!",
   name: "FLYT Admin",
   role: "super_admin",
 } as const;
@@ -36,9 +41,9 @@ export function setSession(user: SessionUser) {
 
 export function clearSession() {
   window.localStorage.removeItem(SESSION_KEY);
+  clearTokens();
 }
 
-/** Demo credential check only — never use these values as production secrets. */
 export function validateDemoCredentials(email: string, password: string) {
   if (!email) {
     return { ok: false as const, error: "Email is required.", field: "email" as const };
@@ -56,7 +61,7 @@ export function validateDemoCredentials(email: string, password: string) {
   if (!emailOk || !passwordOk) {
     return {
       ok: false as const,
-      error: "Invalid email or password. Use the demo administrator credentials.",
+      error: "Invalid email or password.",
       field: "form" as const,
     };
   }
@@ -69,4 +74,50 @@ export function validateDemoCredentials(email: string, password: string) {
       role: DEMO_ADMIN.role,
     },
   };
+}
+
+export async function loginAdmin(
+  email: string,
+  password: string,
+): Promise<
+  | { ok: true; user: SessionUser }
+  | { ok: false; error: string; field: "email" | "password" | "form" }
+> {
+  if (!email) return { ok: false, error: "Email is required.", field: "email" };
+  if (!password) return { ok: false, error: "Password is required.", field: "password" };
+
+  if (isLiveApiConfigured() && !env.demoMode) {
+    try {
+      const data = await apiRequest<{
+        accessToken: string;
+        refreshToken: string;
+        user: { id: string; email: string };
+      }>("/auth/admin/login", {
+        method: "POST",
+        skipAuth: true,
+        body: { email: email.trim().toLowerCase(), password },
+      });
+
+      storeTokens(data.accessToken, data.refreshToken);
+      const user: SessionUser = {
+        name: "FLYT Admin",
+        email: data.user.email,
+        role: "super_admin",
+      };
+      setSession(user);
+      return { ok: true, user };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : "Login failed",
+        field: "form",
+      };
+    }
+  }
+
+  // Demo fallback (local only)
+  const result = validateDemoCredentials(email, password);
+  if (!result.ok) return result;
+  setSession(result.user);
+  return result;
 }

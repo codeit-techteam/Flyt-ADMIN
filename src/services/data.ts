@@ -61,7 +61,6 @@ export async function getDashboard(options?: {
   from?: string;
   to?: string;
 }) {
-  await delay();
   const period =
     options?.period ??
     resolveDateRange(options?.preset ?? "today", {
@@ -70,6 +69,47 @@ export async function getDashboard(options?: {
     });
 
   const mode = getDataMode();
+
+  if (mode === "live" && !env.demoMode) {
+    try {
+      const { apiRequest } = await import("@/lib/api-client");
+      const live = await apiRequest<{
+        ridesToday: number;
+        activePilots: number;
+        openSos: number;
+        pendingPayments: number;
+        commissionToday: number;
+      }>("/admin/dashboard");
+
+      const kpis: DashboardKpis = {
+        ...demoKpis,
+        ridesToday: live.ridesToday,
+        activeRides: live.ridesToday,
+        onlinePilots: live.activePilots,
+        openSos: live.openSos,
+        pilotPayoutsPendingInr: live.pendingPayments,
+        grossBookingValueInr: live.commissionToday,
+      };
+
+      return {
+        mode: "live" as DataMode,
+        isDemo: false,
+        period,
+        kpis,
+        activity: [],
+        events: [],
+        recentRides: [],
+        pendingApprovals: [],
+        criticalAlerts: [],
+        pendingVehicles: [],
+        unassignedVehicles: [],
+      };
+    } catch {
+      // Fall through to demo with honest mode label if API fails
+    }
+  }
+
+  await delay();
   const { activity, isDemo } = resolveRideActivitySeries({
     rides: demoRides,
     period,

@@ -4,7 +4,7 @@ import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { brand } from "@/config/brand";
-import { DEMO_ADMIN, setSession, validateDemoCredentials } from "@/lib/auth";
+import { DEMO_ADMIN, loginAdmin } from "@/lib/auth";
 import {
   Activity,
   Eye,
@@ -43,9 +43,7 @@ function LoginForm() {
     if (!email || !password) return;
 
     setLoading(true);
-    await new Promise((r) => setTimeout(r, 500));
-
-    const result = validateDemoCredentials(email, password);
+    const result = await loginAdmin(email, password);
     if (!result.ok) {
       if (result.field === "email") setEmailError(result.error);
       else if (result.field === "password") setPasswordError(result.error);
@@ -54,10 +52,7 @@ function LoginForm() {
       return;
     }
 
-    setSession(result.user);
-    if (!remember) {
-      // Session still uses localStorage for this demo; remember is UI-only until backend auth.
-    }
+    void remember;
     setLoading(false);
     router.replace(next.startsWith("/") ? next : "/dashboard");
   }
