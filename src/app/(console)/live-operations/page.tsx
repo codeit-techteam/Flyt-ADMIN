@@ -2,10 +2,12 @@
 
 import { ZoneSelector, type ZoneSelection } from "@/components/analytics/zone-selector";
 import { PageHeader } from "@/components/layout/page-header";
+import { OperationsMap } from "@/components/maps/OperationsMap";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isAdminMapsConfigured } from "@/config/maps";
 import { ALL_ZONES_ID, FEATURED_ZONES, getZoneById, getZoneLabel, isZoneId } from "@/config/zones";
 import { cn } from "@/lib/cn";
 import { formatRelative } from "@/lib/format";
@@ -81,14 +83,23 @@ function LiveOperationsInner() {
     <div className="space-y-6">
       <PageHeader
         title="Live Operations"
-        description={`${zoneLabel} · active trips and open SOS. Map streaming is not connected — list view only.`}
+        description={`${zoneLabel} · active trips and open SOS on Google Maps when configured.`}
         actions={
-          <Badge tone="warning">
-            <span className="inline-flex items-center gap-1">
-              <FlaskConical className="h-3 w-3" />
-              DEMO DATA
-            </span>
-          </Badge>
+          isAdminMapsConfigured() ? (
+            <Badge tone="success">
+              <span className="inline-flex items-center gap-1">
+                <MapPinned className="h-3 w-3" />
+                Maps live
+              </span>
+            </Badge>
+          ) : (
+            <Badge tone="warning">
+              <span className="inline-flex items-center gap-1">
+                <FlaskConical className="h-3 w-3" />
+                DEMO DATA
+              </span>
+            </Badge>
+          )
         }
       />
 
@@ -137,6 +148,16 @@ function LiveOperationsInner() {
               tone="danger"
             />
           </div>
+
+          <Card>
+            <CardHeader
+              title="Operations map"
+              description="Active rides (zone-anchored) and open SOS pins. Live GPS streaming uses Socket.IO when connected."
+            />
+            <CardBody>
+              <OperationsMap snapshot={snapshot} />
+            </CardBody>
+          </Card>
 
           {selection === ALL_ZONES_ID ? (
             <section className="space-y-3">

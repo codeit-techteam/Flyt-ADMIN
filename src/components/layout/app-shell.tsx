@@ -3,7 +3,9 @@
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 import { DemoBanner } from "@/components/ui/demo-banner";
-import { getSession } from "@/lib/auth";
+import { env } from "@/config/env";
+import { clearSession, getSession } from "@/lib/auth";
+import { getStoredAccessToken } from "@/lib/api-client";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -16,6 +18,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const session = getSession();
     if (!session) {
+      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+      return;
+    }
+    // Live backend mode requires a JWT — a leftover demo session without tokens causes 401s.
+    if (env.hasBackend && !env.demoMode && !getStoredAccessToken()) {
+      clearSession();
       router.replace(`/login?next=${encodeURIComponent(pathname)}`);
       return;
     }

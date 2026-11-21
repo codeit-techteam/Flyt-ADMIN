@@ -3,10 +3,10 @@
 import { GlobalSearch } from "@/components/layout/global-search";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { Button } from "@/components/ui/button";
-import { getNavLabel } from "@/config/navigation";
+import { getNavLabel, isSosPath } from "@/config/navigation";
 import { clearSession, getSession, type SessionUser } from "@/lib/auth";
 import { cn } from "@/lib/cn";
-import { getOpenSosCount } from "@/services/data";
+import { getOpenSosCount } from "@/services/sos";
 import {
   ChevronRight,
   CircleHelp,
@@ -27,7 +27,7 @@ export function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [openSos, setOpenSos] = useState(0);
   const title = getNavLabel(pathname);
-  const sosActive = pathname === "/safety" || pathname.startsWith("/safety/");
+  const sosActive = isSosPath(pathname);
 
   useEffect(() => {
     setUser(getSession());

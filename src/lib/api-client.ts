@@ -103,6 +103,10 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     const env = data as Envelope<unknown>;
+    // Drop stale tokens so AppShell can force a fresh admin login.
+    if (response.status === 401 && !options.skipAuth) {
+      clearTokens();
+    }
     throw new ApiError(
       env?.error?.message ?? env?.message ?? `Request failed (${response.status})`,
       response.status,

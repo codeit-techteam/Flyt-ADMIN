@@ -8,6 +8,7 @@ import {
   Car,
   Command,
   CornerDownLeft,
+  Headset,
   Radio,
   Search,
   ShieldAlert,
@@ -65,7 +66,8 @@ const CATEGORY_SHORTCUTS = [
 
 const OPS_SHORTCUTS = [
   { label: "Live Operations", href: "/live-operations", icon: Radio },
-  { label: "SOS queue", href: "/safety", icon: ShieldAlert },
+  { label: "SOS Incidents", href: "/safety", icon: ShieldAlert },
+  { label: "Live Assistance", href: "/safety/live-assistance", icon: Headset },
 ] as const;
 
 const EXAMPLE_QUERIES = ["Ananya", "TS09", "RD-9F2A1C", "Hyderabad"] as const;

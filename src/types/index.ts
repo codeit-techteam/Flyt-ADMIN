@@ -206,6 +206,10 @@ export type Transaction = {
   createdAt: string;
 };
 
+/**
+ * Thin demo SOS row used by Dashboard / Live Operations mock snapshots.
+ * Live Emergency Ops uses `SosLiveIncident*` types below.
+ */
 export type SosIncident = {
   id: string;
   rideId: string;
@@ -220,6 +224,410 @@ export type SosIncident = {
   summary: string;
   openedAt: string;
   updatedAt: string;
+};
+
+/** Mirrors backend `SosStatus`. */
+export type SosLiveStatus =
+  | "OPEN"
+  | "TRIGGERED"
+  | "INCIDENT_CREATED"
+  | "CONTACTS_NOTIFIED"
+  | "ADMIN_ALERTED"
+  | "RESPONDER_SEARCHING"
+  | "RESPONDER_OFFERED"
+  | "RESPONDER_ACCEPTED"
+  | "RESPONDER_EN_ROUTE"
+  | "RESPONDER_ARRIVED"
+  | "ASSISTANCE_ACTIVE"
+  | "EMERGENCY_HANDOVER"
+  | "ACKNOWLEDGED"
+  | "NO_LOCATION"
+  | "NO_RESPONDER_AVAILABLE"
+  | "RESOLVED"
+  | "CLOSED"
+  | "CANCELLED"
+  | "FALSE_ALARM"
+  | "FALSE_ALARM_REVIEW"
+  | "FAILED";
+
+/** Mirrors backend `SosSeverity`. */
+export type SosLiveSeverity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+/** Mirrors backend `SosIncidentType`. */
+export type SosLiveIncidentType =
+  | "CUSTOMER_SOS"
+  | "PILOT_SOS"
+  | "ASSISTANCE_ESCALATION"
+  | "MANUAL_ADMIN";
+
+/** Mirrors backend `SosTriggeredByRole`. */
+export type SosTriggeredByRole = "CUSTOMER" | "PILOT" | "ADMIN" | "SYSTEM";
+
+/** Mirrors backend `SosOfferStatus`. */
+export type SosOfferStatus =
+  | "PENDING"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "EXPIRED"
+  | "CANCELLED";
+
+/** Mirrors backend `SosAssignmentStatus`. */
+export type SosAssignmentStatus =
+  | "ASSIGNED"
+  | "EN_ROUTE"
+  | "ARRIVED"
+  | "ASSISTANCE_ACTIVE"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "REASSIGNED";
+
+/** Mirrors backend `SosCompensationApprovalStatus`. */
+export type SosCompensationApprovalStatus =
+  | "ESTIMATED"
+  | "PENDING_APPROVAL"
+  | "APPROVED"
+  | "REJECTED";
+
+/** Mirrors backend `SosCompensationPayoutStatus`. */
+export type SosCompensationPayoutStatus =
+  | "NOT_APPLICABLE"
+  | "PENDING"
+  | "PROCESSING"
+  | "PAID"
+  | "FAILED";
+
+export type SosParty = {
+  id: string;
+  name: string | null;
+  phone: string | null;
+};
+
+export type SosDashboardKpis = {
+  activeSosIncidents: number;
+  customerOriginated: number;
+  pilotOriginated: number;
+  unassignedEmergencies: number;
+  respondersSearching: number;
+  respondersAccepted: number;
+  incidentsAwaitingArrival: number;
+  requiringAdminIntervention: number;
+  completedIncidents: number;
+  pendingCompensationApprovals: number;
+};
+
+export type SosIncidentListItem = {
+  id: string;
+  incidentNumber: string;
+  status: SosLiveStatus;
+  incidentType: SosLiveIncidentType;
+  severity: SosLiveSeverity;
+  triggeredByRole: SosTriggeredByRole;
+  rideId: string | null;
+  customer: SosParty | null;
+  pilot: SosParty | null;
+  triggerTime: string;
+  lastLatitude: number | null;
+  lastLongitude: number | null;
+  lastLocationAt: string | null;
+  locationStale: boolean;
+  respondersContacted: number;
+  assignedResponder: {
+    pilotId: string;
+    name: string;
+    status: SosAssignmentStatus;
+  } | null;
+  adminAcknowledged: boolean;
+  acknowledgedAt: string | null;
+};
+
+export type SosIncidentEvent = {
+  id: string;
+  eventType: string;
+  actorRole: string | null;
+  createdAt: string;
+  metadata: unknown;
+};
+
+export type SosResponderOffer = {
+  id: string;
+  incidentId: string;
+  pilotId: string;
+  distanceMeters: number | string;
+  estimatedEtaSeconds: number | null;
+  score: number | string;
+  offerStatus: SosOfferStatus;
+  offeredAt: string;
+  expiresAt: string;
+  respondedAt: string | null;
+  rejectionReason: string | null;
+  batchIndex: number;
+  pilot?: { id: string; firstName: string | null; lastName: string | null };
+};
+
+export type SosNotificationLog = {
+  id: string;
+  incidentId: string;
+  recipientUserId: string | null;
+  channel: string;
+  notificationType: string;
+  deliveryStatus: string;
+  providerReference: string | null;
+  attemptedAt: string | null;
+  deliveredAt: string | null;
+  failureReason: string | null;
+  createdAt: string;
+};
+
+export type SosOperatorAction = {
+  id: string;
+  incidentId: string;
+  adminUserId: string;
+  actionType: string;
+  notes: string | null;
+  metadata: unknown;
+  createdAt: string;
+};
+
+export type SosLocationPoint = {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  recordedAt: string;
+  source: string;
+};
+
+export type SosCompensation = {
+  id: string;
+  incidentId: string;
+  responderPilotId: string;
+  baseReward: number | string;
+  additionalReward: number | string;
+  totalReward: number | string;
+  currency: string;
+  approvalStatus: SosCompensationApprovalStatus;
+  payoutStatus: SosCompensationPayoutStatus;
+  approvedBy: string | null;
+  rejectedReason: string | null;
+  transactionReference: string | null;
+  approvedAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  incident?: { incidentNumber: string; status: SosLiveStatus };
+  pilot?: { id: string; firstName: string | null; lastName: string | null };
+};
+
+/** Full incident detail from GET /admin/sos/incidents/:id. */
+export type SosIncidentDetail = {
+  id: string;
+  incidentNumber: string;
+  status: SosLiveStatus;
+  incidentType: SosLiveIncidentType;
+  severity: SosLiveSeverity;
+  triggeredByRole: SosTriggeredByRole;
+  rideId: string | null;
+  customerId: string | null;
+  pilotId: string | null;
+  triggerLatitude: number | null;
+  triggerLongitude: number | null;
+  triggerAccuracy: number | null;
+  triggerLocationAt: string | null;
+  lastLatitude: number | null;
+  lastLongitude: number | null;
+  lastLocationAccuracy: number | null;
+  lastLocationAt: string | null;
+  locationStale: boolean;
+  contactsNotifiedAt: string | null;
+  adminAlertedAt: string | null;
+  acknowledgedAt: string | null;
+  resolvedAt: string | null;
+  closedAt: string | null;
+  resolutionReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  locationShareUrl: string | null;
+  assignment?: {
+    id: string;
+    pilotId: string;
+    status: string;
+    acceptedAt: string | null;
+    enRouteAt: string | null;
+    arrivedAt: string | null;
+  } | null;
+  events?: SosIncidentEvent[];
+  customer: SosParty | null;
+  pilot: SosParty | null;
+  notifications: SosNotificationLog[];
+  operatorActions: SosOperatorAction[];
+  offers: SosResponderOffer[];
+  compensation: SosCompensation | null;
+  locationHistory: SosLocationPoint[];
+};
+
+export type SosResponder = {
+  id: string;
+  pilotId: string;
+  optedIn: boolean;
+  optedInAt: string | null;
+  optedOutAt: string | null;
+  totalResponses: number;
+  verifiedCompletions: number;
+  reliabilityScore: number | string;
+  createdAt: string;
+  updatedAt: string;
+  pilot: {
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    status: string;
+    availability: string;
+    location?: {
+      latitude?: number | string | null;
+      longitude?: number | string | null;
+      updatedAt?: string | null;
+      label?: string | null;
+    } | null;
+  };
+};
+
+/** Mirrors backend `SafetyAssistanceStatus`. */
+export type SafetyAssistanceStatus =
+  | "REQUESTED"
+  | "QUEUED"
+  | "ASSIGNED"
+  | "CALL_INITIATED"
+  | "CONNECTED"
+  | "MONITORING"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "FAILED"
+  | "ESCALATED";
+
+/** Mirrors backend `SafetyOperatorStatus`. */
+export type SafetyOperatorStatus = "OFFLINE" | "AVAILABLE" | "BUSY" | "ON_BREAK";
+
+/** Mirrors backend `SafetyCallStatus`. */
+export type SafetyCallStatus =
+  | "PENDING"
+  | "RINGING"
+  | "CONNECTED"
+  | "ENDED"
+  | "FAILED"
+  | "BUSY"
+  | "NO_ANSWER";
+
+/** Mirrors backend `SafetyAssistanceClosedReason`. */
+export type SafetyAssistanceClosedReason =
+  | "RIDE_COMPLETED"
+  | "RIDE_CANCELLED"
+  | "CUSTOMER_ENDED"
+  | "OPERATOR_ENDED"
+  | "ADMIN_ENDED"
+  | "CALL_FAILED"
+  | "NO_OPERATOR"
+  | "ESCALATED_TO_SOS"
+  | "SYSTEM";
+
+export type SafetyAssistanceSession = {
+  id: string;
+  rideId: string;
+  customerId: string;
+  pilotId: string | null;
+  assignedOperatorId: string | null;
+  status: SafetyAssistanceStatus;
+  requestedAt: string;
+  assignedAt: string | null;
+  callInitiatedAt: string | null;
+  callConnectedAt: string | null;
+  callEndedAt: string | null;
+  closedAt: string | null;
+  closedReason: SafetyAssistanceClosedReason | null;
+  operator?: {
+    id: string;
+    displayName: string;
+    avatarUrl: string | null;
+    operatorStatus: SafetyOperatorStatus;
+  } | null;
+  call?: {
+    id: string;
+    provider: string;
+    status: SafetyCallStatus;
+    providerCallId: string | null;
+    startedAt: string | null;
+    connectedAt: string | null;
+    endedAt: string | null;
+    durationSeconds: number | null;
+    failureReason: string | null;
+    isProductionVoice: boolean;
+  } | null;
+  ride?: {
+    rideNumber: string;
+    status: string;
+    mode: string;
+    pickupAddress: string | null;
+    dropAddress: string | null;
+    pickupLat: number;
+    pickupLng: number;
+    dropLat: number;
+    dropLng: number;
+  };
+  customer?: {
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    phone?: string;
+    avatarUrl: string | null;
+  };
+  pilot?: {
+    id: string;
+    firstName: string | null;
+    lastName: string | null;
+    phone?: string;
+    vehicle?: {
+      make: string | null;
+      model: string | null;
+      color: string | null;
+      plateNumber: string | null;
+    } | null;
+  } | null;
+};
+
+export type SafetyOperator = {
+  id: string;
+  userId: string;
+  displayName: string;
+  phone: string;
+  avatarUrl: string | null;
+  operatorStatus: SafetyOperatorStatus;
+  isAvailable: boolean;
+  activeSessionId: string | null;
+};
+
+export type SafetyAssistanceStats = {
+  activeSessions: number;
+  waitingRequests: number;
+  operatorsAvailable: number;
+  operatorsBusy: number;
+  connectedCalls: number;
+  activeMonitoredRides: number;
+  escalatedIncidents: number;
+  voiceProvider: string;
+  voiceProductionReady: boolean;
+};
+
+/** Response from GET /admin/safety-assistance/:sessionId/pilot-location */
+export type SafetyPilotLocationResult = {
+  pilotId: string;
+  stale: boolean;
+  lastUpdatedAt?: string;
+  location: {
+    latitude: number;
+    longitude: number;
+    accuracy: number | null;
+    heading: number | null;
+    speed: number | null;
+    timestamp: string;
+  } | null;
 };
 
 /** Live ops snapshot for a Hyderabad zone selection (city-wide or single zone). */

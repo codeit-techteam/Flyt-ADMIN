@@ -5,6 +5,8 @@ import {
   Bell,
   Car,
   FileText,
+  Headset,
+  History,
   LayoutDashboard,
   MapPinned,
   Megaphone,
@@ -16,7 +18,13 @@ import {
   LifeBuoy,
   Users,
   UserCog,
+  UserRoundCog,
   Wallet,
+  BadgeIndianRupee,
+  Siren,
+  Hexagon,
+  SlidersHorizontal,
+  Flame,
 } from "lucide-react";
 
 export type NavItem = {
@@ -35,6 +43,24 @@ export type NavGroup = {
   items: NavItem[];
 };
 
+/** Static Safety Operations routes under `/safety/*` (not SOS incident detail). */
+const SAFETY_OPS_PREFIXES = [
+  "/safety/live-assistance",
+  "/safety/operators",
+  "/safety/assistance-history",
+  "/safety/responders",
+  "/safety/compensation",
+] as const;
+
+/** True for SOS queue + incident detail — false for Safety Operations pages. */
+export function isSosPath(pathname: string): boolean {
+  if (pathname === "/safety") return true;
+  if (!pathname.startsWith("/safety/")) return false;
+  return !SAFETY_OPS_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
 /** Primary critical safety destination — also pinned in the sidebar / topbar. */
 export const SOS_NAV_ITEM: NavItem = {
   label: "SOS Queue",
@@ -51,7 +77,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
       { label: "Live Operations", href: "/live-operations", icon: Radio },
-      // SOS lives in the pinned Priority card — omit here to avoid duplicate / false-active styling.
+      // SOS lives in the pinned Priority card + Safety Operations — omit here to avoid a third copy.
       { label: "Analytics & Reports", href: "/analytics", icon: BarChart3 },
     ],
   },
@@ -64,6 +90,27 @@ export const navGroups: NavGroup[] = [
       { label: "Pilots", href: "/pilots", icon: ShieldCheck },
       { label: "Vehicles", href: "/vehicles", icon: Car },
       { label: "Service Areas", href: "/service-areas", icon: MapPinned },
+      { label: "Live HeatMap", href: "/heatmap", icon: Hexagon },
+      { label: "Demand Analytics", href: "/heatmap/analytics", icon: Flame },
+      { label: "HeatMap Configuration", href: "/heatmap/configuration", icon: SlidersHorizontal },
+    ],
+  },
+  {
+    id: "safety-ops",
+    label: "Safety Operations",
+    items: [
+      { label: "Live Assistance", href: "/safety/live-assistance", icon: Headset },
+      { label: "Operator Management", href: "/safety/operators", icon: UserRoundCog },
+      { label: "Assistance History", href: "/safety/assistance-history", icon: History },
+      {
+        label: "SOS Incidents",
+        href: "/safety",
+        icon: ShieldAlert,
+        emphasis: "danger",
+        showSosBadge: true,
+      },
+      { label: "SOS Responders", href: "/safety/responders", icon: Siren },
+      { label: "SOS Compensation", href: "/safety/compensation", icon: BadgeIndianRupee },
     ],
   },
   {
@@ -71,6 +118,7 @@ export const navGroups: NavGroup[] = [
     label: "Commerce",
     items: [
       { label: "Pricing", href: "/pricing", icon: Ticket },
+      { label: "Surge Pricing", href: "/pricing/surge", icon: BadgeIndianRupee },
       { label: "Payments", href: "/payments", icon: Wallet },
       { label: "CMS", href: "/cms", icon: Megaphone },
     ],
@@ -103,8 +151,32 @@ export function getNavLabel(pathname: string): string {
   if (pathname.startsWith("/live-operations")) {
     return "Live Operations";
   }
-  if (pathname === "/safety" || pathname.startsWith("/safety/")) {
-    return "SOS Queue";
+  if (pathname.startsWith("/heatmap/configuration")) {
+    return "HeatMap Configuration";
+  }
+  if (pathname.startsWith("/heatmap/analytics")) {
+    return "Demand Analytics";
+  }
+  if (pathname.startsWith("/heatmap")) {
+    return "Live HeatMap";
+  }
+  if (pathname.startsWith("/safety/live-assistance")) {
+    return "Live Assistance";
+  }
+  if (pathname.startsWith("/safety/operators")) {
+    return "Operator Management";
+  }
+  if (pathname.startsWith("/safety/assistance-history")) {
+    return "Assistance History";
+  }
+  if (pathname.startsWith("/safety/responders")) {
+    return "SOS Responders";
+  }
+  if (pathname.startsWith("/safety/compensation")) {
+    return "SOS Compensation";
+  }
+  if (isSosPath(pathname)) {
+    return "SOS Incidents";
   }
   if (pathname === "/pricing" || pathname.startsWith("/pricing/")) {
     return "Pricing & Promotions";

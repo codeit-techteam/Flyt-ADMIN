@@ -2,16 +2,18 @@
 
 import { Logo } from "@/components/layout/logo";
 import { brand } from "@/config/brand";
-import { SOS_NAV_ITEM, navGroups, type NavGroup } from "@/config/navigation";
+import { SOS_NAV_ITEM, isSosPath, navGroups, type NavGroup } from "@/config/navigation";
 import { cn } from "@/lib/cn";
 import { getSession, type SessionUser } from "@/lib/auth";
-import { getOpenSosCount, getUnreadNotificationCount } from "@/services/data";
+import { getUnreadNotificationCount } from "@/services/data";
+import { getOpenSosCount } from "@/services/sos";
 import { ChevronDown, MapPin, Siren, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 function pathMatches(pathname: string, href: string) {
+  if (href === "/safety") return isSosPath(pathname);
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 

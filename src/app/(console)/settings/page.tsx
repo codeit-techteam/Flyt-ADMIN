@@ -39,7 +39,15 @@ export default function SettingsPage() {
             <Row label="Demo mode" value={env.demoMode ? "Enabled" : "Disabled"} status={env.demoMode ? "demo" : "live"} />
             <Row label="Auth provider" value="Frontend localStorage session" status="placeholder" />
             <Row label="Payments gateway" value="Not connected" status="missing" />
-            <Row label="Maps / live tracking" value="Not connected" status="missing" />
+            <Row
+              label="Maps / live tracking"
+              value={
+                process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
+                  ? "Google Maps configured"
+                  : "Not connected"
+              }
+              status={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ? "connected" : "missing"}
+            />
             <Row label="Push notifications" value="Not connected" status="missing" />
           </CardBody>
         </Card>

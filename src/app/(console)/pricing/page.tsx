@@ -37,8 +37,16 @@ export default function PricingPage() {
     <div>
       <PageHeader
         title="Pricing & Promotions"
-        description="Category fare cards and promo overview. Fare edits require backend approval workflows. SHE Mode and Silver Mode apply policy overlays on these vehicle categories — they are not separate vehicle types."
+        description="Category fare cards and promo overview. Fare edits require backend approval workflows. SHE Mode and Silver Mode apply policy overlays on these vehicle categories — they are not separate vehicle types. Demand-based surge is configured separately from HeatMap colour."
       />
+      <div className="mb-4">
+        <a
+          href="/pricing/surge"
+          className="inline-flex rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-white"
+        >
+          Manage surge pricing
+        </a>
+      </div>
       <div className="mb-4 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         {ordered.map((fare) => (
           <Card key={fare.category}>

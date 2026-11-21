@@ -24,6 +24,12 @@ import type {
   Transaction,
   Vehicle,
 } from "@/types";
+import {
+  mapBackendCustomer,
+  mapBackendPayment,
+  mapBackendPilot,
+  mapBackendRide,
+} from "./admin-live-mappers";
 import { buildLocationAlertBundle } from "./location-notifications";
 import {
   demoAdmins,
@@ -42,6 +48,10 @@ import {
   operationalEvents,
   rideActivitySeries,
 } from "./mock-data";
+
+function useLiveAdminData(): boolean {
+  return getDataMode() === "live" && !env.demoMode;
+}
 
 const LIVE_RIDE_STATUSES = new Set(["searching", "assigned", "arrived", "in_progress"]);
 
@@ -145,6 +155,47 @@ export async function listRides(filters?: {
   assignment?: string;
   payment?: string;
 }): Promise<Ride[]> {
+  if (useLiveAdminData()) {
+    try {
+      const { apiRequest } = await import("@/lib/api-client");
+      const params = new URLSearchParams({ limit: "100", page: "1" });
+      if (filters?.status && filters.status !== "all") {
+        params.set("status", filters.status.toUpperCase());
+      }
+      const live = await apiRequest<{ items: unknown[] }>(`/admin/rides?${params}`);
+      let rows = (live.items ?? []).map((row) => mapBackendRide(row as never));
+      if (filters?.q) {
+        const q = filters.q.toLowerCase();
+        rows = rows.filter(
+          (r) =>
+            r.id.toLowerCase().includes(q) ||
+            r.customerName.toLowerCase().includes(q) ||
+            (r.pilotName?.toLowerCase().includes(q) ?? false),
+        );
+      }
+      if (filters?.category && filters.category !== "all") {
+        rows = rows.filter((r) => r.vehicleCategory === filters.category);
+      }
+      if (filters?.mode && filters.mode !== "all") {
+        rows = rows.filter((r) => r.mode === filters.mode);
+      }
+      if (filters?.zoneId && filters.zoneId !== "all") {
+        rows = rows.filter((r) => r.zoneId === filters.zoneId);
+      }
+      if (filters?.assignment === "assigned") {
+        rows = rows.filter((r) => Boolean(r.pilotId));
+      } else if (filters?.assignment === "unassigned") {
+        rows = rows.filter((r) => !r.pilotId);
+      }
+      if (filters?.payment && filters.payment !== "all") {
+        rows = rows.filter((r) => r.paymentStatus === filters.payment);
+      }
+      return rows;
+    } catch {
+      /* fall through to demo */
+    }
+  }
+
   await delay();
   let rows = [...demoRides];
   if (filters?.q) {
@@ -180,6 +231,16 @@ export async function listRides(filters?: {
 }
 
 export async function getRide(id: string): Promise<Ride | null> {
+  if (useLiveAdminData()) {
+    try {
+      const { apiRequest } = await import("@/lib/api-client");
+      const live = await apiRequest<unknown>(`/admin/rides/${id}`);
+      return mapBackendRide(live as never);
+    } catch {
+      const listed = await listRides({ q: id });
+      return listed.find((r) => r.id === id) ?? null;
+    }
+  }
   await delay();
   return demoRides.find((r) => r.id === id) ?? null;
 }
@@ -223,6 +284,30 @@ export async function listCustomers(filters?: {
   q?: string;
   zoneId?: string;
 }): Promise<Customer[]> {
+  if (useLiveAdminData()) {
+    try {
+      const { apiRequest } = await import("@/lib/api-client");
+      const live = await apiRequest<{ items: unknown[] }>("/admin/customers?limit=100&page=1");
+      let rows = (live.items ?? []).map((row) => mapBackendCustomer(row as never));
+      if (filters?.q) {
+        const query = filters.q.toLowerCase();
+        rows = rows.filter(
+          (c) =>
+            c.name.toLowerCase().includes(query) ||
+            c.email.toLowerCase().includes(query) ||
+            c.phone.includes(query) ||
+            c.id.toLowerCase().includes(query),
+        );
+      }
+      if (filters?.zoneId && filters.zoneId !== "all") {
+        rows = rows.filter((c) => c.zoneId === filters.zoneId);
+      }
+      return rows;
+    } catch {
+      /* fall through to demo */
+    }
+  }
+
   await delay();
   let rows = [...demoCustomers];
   if (filters?.q) {
@@ -242,6 +327,10 @@ export async function listCustomers(filters?: {
 }
 
 export async function getCustomer(id: string): Promise<Customer | null> {
+  if (useLiveAdminData()) {
+    const rows = await listCustomers({ q: id });
+    return rows.find((c) => c.id === id) ?? null;
+  }
   await delay();
   return demoCustomers.find((c) => c.id === id) ?? null;
 }
@@ -250,6 +339,29 @@ export async function listPilots(filters?: {
   q?: string;
   verification?: string;
 }): Promise<Pilot[]> {
+  if (useLiveAdminData()) {
+    try {
+      const { apiRequest } = await import("@/lib/api-client");
+      const live = await apiRequest<{ items: unknown[] }>("/admin/pilots?limit=100&page=1");
+      let rows = (live.items ?? []).map((row) => mapBackendPilot(row as never));
+      if (filters?.q) {
+        const q = filters.q.toLowerCase();
+        rows = rows.filter(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            p.id.toLowerCase().includes(q) ||
+            p.phone.includes(q),
+        );
+      }
+      if (filters?.verification && filters.verification !== "all") {
+        rows = rows.filter((p) => p.verification === filters.verification);
+      }
+      return rows;
+    } catch {
+      /* fall through to demo */
+    }
+  }
+
   await delay();
   let rows = [...demoPilots];
   if (filters?.q) {
@@ -268,6 +380,10 @@ export async function listPilots(filters?: {
 }
 
 export async function getPilot(id: string): Promise<Pilot | null> {
+  if (useLiveAdminData()) {
+    const rows = await listPilots({ q: id });
+    return rows.find((p) => p.id === id) ?? null;
+  }
   await delay();
   return demoPilots.find((p) => p.id === id) ?? null;
 }
@@ -405,6 +521,15 @@ export async function getVehicle(id: string): Promise<Vehicle | null> {
 }
 
 export async function listTransactions(): Promise<Transaction[]> {
+  if (useLiveAdminData()) {
+    try {
+      const { apiRequest } = await import("@/lib/api-client");
+      const live = await apiRequest<{ items: unknown[] }>("/admin/payments?limit=100&page=1");
+      return (live.items ?? []).map((row) => mapBackendPayment(row as never));
+    } catch {
+      /* fall through */
+    }
+  }
   await delay();
   return demoTransactions;
 }
@@ -568,10 +693,10 @@ export async function listNotifications(): Promise<AdminNotification[]> {
   );
 }
 
-/** Open (non-resolved) SOS incidents — used for sidebar / topbar badges. */
+/** Demo open-SOS count. Live badges use `getOpenSosCount` from `@/services/sos`. */
 export async function getOpenSosCount(): Promise<number> {
   await delay(80);
-  return demoIncidents.filter((i) => i.status !== "resolved").length;
+  return demoIncidents.filter((i) => i.status === "open" || i.status === "acknowledged").length;
 }
 
 export async function getUnreadNotificationCount(): Promise<number> {
