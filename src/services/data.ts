@@ -8,10 +8,12 @@ import type {
   AuditLog,
   CmsBanner,
   Customer,
+  DashboardCharts,
   DashboardKpis,
   DataMode,
   DateRangePreset,
   LiveOperationsSnapshot,
+  LivePilotPin,
   LocationAlertTrigger,
   OutboundNotification,
   Pilot,
@@ -24,6 +26,7 @@ import type {
   Transaction,
   Vehicle,
 } from "@/types";
+import { ApiError } from "@/lib/api-client";
 import {
   mapBackendCustomer,
   mapBackendPayment,
@@ -49,7 +52,7 @@ import {
   rideActivitySeries,
 } from "./mock-data";
 
-function useLiveAdminData(): boolean {
+function isLiveAdminDataEnabled(): boolean {
   return getDataMode() === "live" && !env.demoMode;
 }
 
@@ -80,43 +83,80 @@ export async function getDashboard(options?: {
 
   const mode = getDataMode();
 
-  if (mode === "live" && !env.demoMode) {
-    try {
-      const { apiRequest } = await import("@/lib/api-client");
-      const live = await apiRequest<{
-        ridesToday: number;
-        activePilots: number;
-        openSos: number;
-        pendingPayments: number;
-        commissionToday: number;
-      }>("/admin/dashboard");
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const params = new URLSearchParams({
+      from: period.from,
+      to: period.to,
+    });
+    const live = await apiRequest<{
+      kpis?: Partial<DashboardKpis> & Record<string, number>;
+      charts?: DashboardCharts;
+      ridesToday?: number;
+      activePilots?: number;
+      openSos?: number;
+      pendingPayments?: number;
+      commissionToday?: number;
+    }>(`/admin/dashboard?${params}`);
 
-      const kpis: DashboardKpis = {
-        ...demoKpis,
-        ridesToday: live.ridesToday,
-        activeRides: live.ridesToday,
-        onlinePilots: live.activePilots,
-        openSos: live.openSos,
-        pilotPayoutsPendingInr: live.pendingPayments,
-        grossBookingValueInr: live.commissionToday,
-      };
+    const k = live.kpis ?? {};
+    const kpis: DashboardKpis = {
+      ridesToday: Number(k.ridesToday ?? live.ridesToday ?? 0),
+      activeRides: Number(k.activeRides ?? 0),
+      searchingRides: Number(k.searchingRides ?? 0),
+      scheduledRides: Number(k.scheduledRides ?? 0),
+      completedRides: Number(k.completedRides ?? k.completedRidesToday ?? 0),
+      cancelledRides: Number(k.cancelledRides ?? k.cancelledRidesToday ?? 0),
+      completedRidesToday: Number(k.completedRidesToday ?? 0),
+      cancelledRidesToday: Number(k.cancelledRidesToday ?? 0),
+      onlinePilots: Number(k.onlinePilots ?? live.activePilots ?? 0),
+      offlinePilots: Number(k.offlinePilots ?? 0),
+      busyPilots: Number(k.busyPilots ?? 0),
+      totalPilots: Number(k.totalPilots ?? 0),
+      approvedPilots: Number(k.approvedPilots ?? 0),
+      totalCustomers: Number(k.totalCustomers ?? 0),
+      activeCustomers: Number(k.activeCustomers ?? 0),
+      registeredCustomers: Number(k.registeredCustomers ?? k.totalCustomers ?? 0),
+      grossBookingValueInr: Number(k.grossBookingValueInr ?? k.revenueToday ?? 0),
+      flytCommission: Number(k.flytCommission ?? k.commissionToday ?? live.commissionToday ?? 0),
+      pilotEarnings: Number(k.pilotEarnings ?? 0),
+      pendingPayments: Number(k.pendingPayments ?? live.pendingPayments ?? 0),
+      pilotPayoutsPendingInr: Number(k.pendingPayouts ?? k.pilotPayoutsPendingInr ?? 0),
+      openSos: Number(k.openSos ?? k.activeSosIncidents ?? live.openSos ?? 0),
+      pendingPilotVerifications: Number(k.pendingPilotVerifications ?? 0),
+    };
 
-      return {
-        mode: "live" as DataMode,
-        isDemo: false,
-        period,
-        kpis,
-        activity: [],
-        events: [],
-        recentRides: [],
-        pendingApprovals: [],
-        criticalAlerts: [],
-        pendingVehicles: [],
-        unassignedVehicles: [],
-      };
-    } catch {
-      // Fall through to demo with honest mode label if API fails
+    const charts = live.charts;
+    // Bucket hourly demand into the dashboard's 2-hour chart windows.
+    const activityBuckets = new Map<string, number>();
+    for (const h of charts?.demandByHour ?? []) {
+      const start = Math.floor(h.hour / 2) * 2;
+      const key = String(start).padStart(2, "0");
+      activityBuckets.set(key, (activityBuckets.get(key) ?? 0) + h.rides);
     }
+    const activity = ["00", "02", "04", "06", "08", "10", "12", "14", "16", "18", "20", "22"].map(
+      (hour) => ({ hour, rides: activityBuckets.get(hour) ?? 0 }),
+    );
+
+    const [recentRides, pendingApprovals] = await Promise.all([
+      listRides({}).catch(() => [] as Ride[]),
+      listPilots({ verification: "pending" }).catch(() => [] as Pilot[]),
+    ]);
+
+    return {
+      mode: "live" as DataMode,
+      isDemo: false,
+      period,
+      kpis,
+      charts,
+      activity,
+      events: [],
+      recentRides: recentRides.slice(0, 8),
+      pendingApprovals: pendingApprovals.slice(0, 8),
+      criticalAlerts: [],
+      pendingVehicles: [],
+      unassignedVehicles: [],
+    };
   }
 
   await delay();
@@ -132,6 +172,7 @@ export async function getDashboard(options?: {
     isDemo,
     period,
     kpis: demoKpis as DashboardKpis,
+    charts: undefined as DashboardCharts | undefined,
     activity,
     events: operationalEvents,
     recentRides: demoRides.slice(0, 8),
@@ -154,46 +195,38 @@ export async function listRides(filters?: {
   zoneId?: string;
   assignment?: string;
   payment?: string;
+  rideType?: string;
 }): Promise<Ride[]> {
-  if (useLiveAdminData()) {
-    try {
-      const { apiRequest } = await import("@/lib/api-client");
-      const params = new URLSearchParams({ limit: "100", page: "1" });
-      if (filters?.status && filters.status !== "all") {
-        params.set("status", filters.status.toUpperCase());
-      }
-      const live = await apiRequest<{ items: unknown[] }>(`/admin/rides?${params}`);
-      let rows = (live.items ?? []).map((row) => mapBackendRide(row as never));
-      if (filters?.q) {
-        const q = filters.q.toLowerCase();
-        rows = rows.filter(
-          (r) =>
-            r.id.toLowerCase().includes(q) ||
-            r.customerName.toLowerCase().includes(q) ||
-            (r.pilotName?.toLowerCase().includes(q) ?? false),
-        );
-      }
-      if (filters?.category && filters.category !== "all") {
-        rows = rows.filter((r) => r.vehicleCategory === filters.category);
-      }
-      if (filters?.mode && filters.mode !== "all") {
-        rows = rows.filter((r) => r.mode === filters.mode);
-      }
-      if (filters?.zoneId && filters.zoneId !== "all") {
-        rows = rows.filter((r) => r.zoneId === filters.zoneId);
-      }
-      if (filters?.assignment === "assigned") {
-        rows = rows.filter((r) => Boolean(r.pilotId));
-      } else if (filters?.assignment === "unassigned") {
-        rows = rows.filter((r) => !r.pilotId);
-      }
-      if (filters?.payment && filters.payment !== "all") {
-        rows = rows.filter((r) => r.paymentStatus === filters.payment);
-      }
-      return rows;
-    } catch {
-      /* fall through to demo */
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const params = new URLSearchParams({ limit: "100", page: "1" });
+    if (filters?.status && filters.status !== "all") {
+      params.set("status", filters.status.toUpperCase());
     }
+    if (filters?.rideType && filters.rideType !== "all") {
+      params.set("rideType", filters.rideType.toUpperCase());
+    }
+    if (filters?.mode && filters.mode !== "all") {
+      params.set("mode", filters.mode.toUpperCase());
+    }
+    if (filters?.q) params.set("q", filters.q);
+    const live = await apiRequest<{ items: unknown[] }>(`/admin/rides?${params}`);
+    let rows = (live.items ?? []).map((row) => mapBackendRide(row as never));
+    if (filters?.category && filters.category !== "all") {
+      rows = rows.filter((r) => r.vehicleCategory === filters.category);
+    }
+    if (filters?.zoneId && filters.zoneId !== "all") {
+      rows = rows.filter((r) => r.zoneId === filters.zoneId);
+    }
+    if (filters?.assignment === "assigned") {
+      rows = rows.filter((r) => Boolean(r.pilotId));
+    } else if (filters?.assignment === "unassigned") {
+      rows = rows.filter((r) => !r.pilotId);
+    }
+    if (filters?.payment && filters.payment !== "all") {
+      rows = rows.filter((r) => r.paymentStatus === filters.payment);
+    }
+    return rows;
   }
 
   await delay();
@@ -227,18 +260,42 @@ export async function listRides(filters?: {
   if (filters?.payment && filters.payment !== "all") {
     rows = rows.filter((r) => r.paymentStatus === filters.payment);
   }
+  if (filters?.rideType && filters.rideType !== "all") {
+    rows = rows.filter((r) => r.rideType === filters.rideType);
+  }
   return rows;
 }
 
+export async function getScheduleSettings(): Promise<Record<string, unknown> | null> {
+  if (!isLiveAdminDataEnabled()) return null;
+  try {
+    const { apiRequest } = await import("@/lib/api-client");
+    return await apiRequest<Record<string, unknown>>("/admin/schedule-settings");
+  } catch {
+    return null;
+  }
+}
+
+export async function updateScheduleSettings(
+  patch: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  if (!isLiveAdminDataEnabled()) return null;
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest<Record<string, unknown>>("/admin/schedule-settings", {
+    method: "PATCH",
+    body: patch,
+  });
+}
+
 export async function getRide(id: string): Promise<Ride | null> {
-  if (useLiveAdminData()) {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
     try {
-      const { apiRequest } = await import("@/lib/api-client");
       const live = await apiRequest<unknown>(`/admin/rides/${id}`);
       return mapBackendRide(live as never);
-    } catch {
-      const listed = await listRides({ q: id });
-      return listed.find((r) => r.id === id) ?? null;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
     }
   }
   await delay();
@@ -246,6 +303,27 @@ export async function getRide(id: string): Promise<Ride | null> {
 }
 
 export async function getRideTimeline(id: string): Promise<RideTimelineEvent[]> {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const live = await apiRequest<{
+      events?: Array<{
+        id: string;
+        type: string;
+        createdAt: string;
+        payload?: unknown;
+      }>;
+    }>(`/admin/rides/${id}`);
+    return (live.events ?? []).map((e) => ({
+      id: e.id,
+      label: e.type.replaceAll("_", " "),
+      at: e.createdAt,
+      detail:
+        e.payload && typeof e.payload === "object"
+          ? JSON.stringify(e.payload).slice(0, 160)
+          : undefined,
+    }));
+  }
+
   await delay();
   const ride = demoRides.find((r) => r.id === id);
   if (!ride) return [];
@@ -284,28 +362,16 @@ export async function listCustomers(filters?: {
   q?: string;
   zoneId?: string;
 }): Promise<Customer[]> {
-  if (useLiveAdminData()) {
-    try {
-      const { apiRequest } = await import("@/lib/api-client");
-      const live = await apiRequest<{ items: unknown[] }>("/admin/customers?limit=100&page=1");
-      let rows = (live.items ?? []).map((row) => mapBackendCustomer(row as never));
-      if (filters?.q) {
-        const query = filters.q.toLowerCase();
-        rows = rows.filter(
-          (c) =>
-            c.name.toLowerCase().includes(query) ||
-            c.email.toLowerCase().includes(query) ||
-            c.phone.includes(query) ||
-            c.id.toLowerCase().includes(query),
-        );
-      }
-      if (filters?.zoneId && filters.zoneId !== "all") {
-        rows = rows.filter((c) => c.zoneId === filters.zoneId);
-      }
-      return rows;
-    } catch {
-      /* fall through to demo */
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const params = new URLSearchParams({ limit: "100", page: "1" });
+    if (filters?.q) params.set("q", filters.q);
+    const live = await apiRequest<{ items: unknown[] }>(`/admin/customers?${params}`);
+    let rows = (live.items ?? []).map((row) => mapBackendCustomer(row as never));
+    if (filters?.zoneId && filters.zoneId !== "all") {
+      rows = rows.filter((c) => c.zoneId === filters.zoneId);
     }
+    return rows;
   }
 
   await delay();
@@ -327,39 +393,113 @@ export async function listCustomers(filters?: {
 }
 
 export async function getCustomer(id: string): Promise<Customer | null> {
-  if (useLiveAdminData()) {
-    const rows = await listCustomers({ q: id });
-    return rows.find((c) => c.id === id) ?? null;
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    try {
+      const live = await apiRequest<BackendCustomerDetail>(`/admin/customers/${id}`);
+      return mapBackendCustomer(live as never);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
   }
   await delay();
   return demoCustomers.find((c) => c.id === id) ?? null;
+}
+
+type BackendCustomerDetail = {
+  id: string;
+  recentRides?: unknown[];
+  scheduledRides?: unknown[];
+  payments?: unknown[];
+  sosIncidents?: unknown[];
+  stats?: Customer["totalRides"] extends number ? Record<string, number> : never;
+};
+
+export async function getCustomerDetailBundle(id: string) {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const live = await apiRequest<{
+      id: string;
+      firstName?: string | null;
+      lastName?: string | null;
+      user?: { phone?: string | null; email?: string | null; status?: string | null };
+      createdAt?: string;
+      stats?: {
+        totalRides?: number;
+        completedRides?: number;
+        cancelledRides?: number;
+        lifetimeSpending?: number;
+      };
+      recentRides?: unknown[];
+      scheduledRides?: unknown[];
+      payments?: unknown[];
+      sosIncidents?: unknown[];
+      modeEligibilities?: unknown[];
+      savedPlaces?: unknown[];
+    }>(`/admin/customers/${id}`);
+
+    return {
+      customer: mapBackendCustomer(live as never),
+      rides: (live.recentRides ?? []).map((r) => mapBackendRide(r as never)),
+      scheduledRides: (live.scheduledRides ?? []).map((r) => mapBackendRide(r as never)),
+      payments: (live.payments ?? []).map((p) => mapBackendPayment(p as never)),
+      sosIncidents: live.sosIncidents ?? [],
+      stats: live.stats,
+      modeEligibilities: live.modeEligibilities ?? [],
+      savedPlaces: live.savedPlaces ?? [],
+    };
+  }
+
+  const customer = await getCustomer(id);
+  const rides = (await listRides()).filter((r) => r.customerId === id);
+  return {
+    customer,
+    rides,
+    scheduledRides: rides.filter((r) => r.rideType === "scheduled"),
+    payments: [] as Transaction[],
+    sosIncidents: [] as unknown[],
+    stats: undefined,
+    modeEligibilities: [],
+    savedPlaces: [],
+  };
+}
+
+export async function setCustomerStatus(
+  customerId: string,
+  status: "ACTIVE" | "SUSPENDED",
+  reason?: string,
+) {
+  if (!isLiveAdminDataEnabled()) {
+    throw new ApiError("Customer status changes require live backend mode", 400, "DEMO_ONLY");
+  }
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest(`/admin/customers/${customerId}/status`, {
+    method: "PATCH",
+    body: { status, reason },
+  });
 }
 
 export async function listPilots(filters?: {
   q?: string;
   verification?: string;
 }): Promise<Pilot[]> {
-  if (useLiveAdminData()) {
-    try {
-      const { apiRequest } = await import("@/lib/api-client");
-      const live = await apiRequest<{ items: unknown[] }>("/admin/pilots?limit=100&page=1");
-      let rows = (live.items ?? []).map((row) => mapBackendPilot(row as never));
-      if (filters?.q) {
-        const q = filters.q.toLowerCase();
-        rows = rows.filter(
-          (p) =>
-            p.name.toLowerCase().includes(q) ||
-            p.id.toLowerCase().includes(q) ||
-            p.phone.includes(q),
-        );
-      }
-      if (filters?.verification && filters.verification !== "all") {
-        rows = rows.filter((p) => p.verification === filters.verification);
-      }
-      return rows;
-    } catch {
-      /* fall through to demo */
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const params = new URLSearchParams({ limit: "100", page: "1" });
+    if (filters?.q) params.set("q", filters.q);
+    if (filters?.verification && filters.verification !== "all") {
+      const verificationMap: Record<string, string> = {
+        pending: "PENDING",
+        under_review: "PENDING",
+        approved: "APPROVED",
+        rejected: "REJECTED",
+        needs_correction: "PENDING",
+      };
+      params.set("verification", verificationMap[filters.verification] ?? filters.verification.toUpperCase());
     }
+    const live = await apiRequest<{ items: unknown[] }>(`/admin/pilots?${params}`);
+    return (live.items ?? []).map((row) => mapBackendPilot(row as never));
   }
 
   await delay();
@@ -380,12 +520,159 @@ export async function listPilots(filters?: {
 }
 
 export async function getPilot(id: string): Promise<Pilot | null> {
-  if (useLiveAdminData()) {
-    const rows = await listPilots({ q: id });
-    return rows.find((p) => p.id === id) ?? null;
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    try {
+      const live = await apiRequest<unknown>(`/admin/pilots/${id}`);
+      return mapBackendPilot(live as never);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }
   }
   await delay();
   return demoPilots.find((p) => p.id === id) ?? null;
+}
+
+function mapLivePilotDocument(doc: {
+  id?: string;
+  type?: string;
+  status?: string;
+  fileName?: string | null;
+  createdAt?: string;
+  expiresAt?: string | null;
+  rejectionReason?: string | null;
+  viewPath?: string | null;
+  hasFile?: boolean;
+}): import("@/types").PilotDocumentRecord {
+  const typeRaw = (doc.type ?? "OTHER").toUpperCase();
+  const typeMap: Record<string, import("@/types").PilotDocumentTypeId> = {
+    DRIVING_LICENSE: "driving_licence",
+    AADHAAR: "identity_kyc",
+    PAN: "identity_kyc",
+    VEHICLE_RC: "registration_certificate",
+    VEHICLE_INSURANCE: "vehicle_insurance",
+    VEHICLE_PERMIT: "commercial_permit",
+    PROFILE_PHOTO: "identity_kyc",
+    OTHER: "identity_kyc",
+  };
+  const statusRaw = (doc.status ?? "PENDING").toUpperCase();
+  let status: import("@/types").PilotDocumentStatus = "uploaded";
+  if (statusRaw === "APPROVED") status = "verified";
+  else if (statusRaw === "REJECTED") status = "rejected";
+  else if (statusRaw === "EXPIRED") status = "expired";
+  else if (statusRaw === "PENDING") status = "under_review";
+
+  return {
+    id: doc.id,
+    type: typeMap[typeRaw] ?? "other",
+    status,
+    fileName: doc.fileName ?? undefined,
+    uploadedAt: doc.createdAt,
+    expiryDate: doc.expiresAt ?? undefined,
+    rejectionReason: doc.rejectionReason ?? undefined,
+    viewPath: doc.viewPath,
+    hasFile: doc.hasFile,
+  };
+}
+
+export async function getPilotDetailBundle(id: string) {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const live = await apiRequest<{
+      id: string;
+      recentRides?: unknown[];
+      documents?: Array<{
+        id?: string;
+        type?: string;
+        status?: string;
+        fileName?: string | null;
+        createdAt?: string;
+        expiresAt?: string | null;
+        rejectionReason?: string | null;
+        viewPath?: string | null;
+        hasFile?: boolean;
+      }>;
+      vehicles?: unknown[];
+      location?: unknown;
+      stats?: Record<string, number>;
+      verification?: { status?: string | null } | null;
+      sheEligible?: boolean;
+    }>(`/admin/pilots/${id}`);
+
+    const pilot = mapBackendPilot(live as never);
+    const liveDocs = (live.documents ?? []).map(mapLivePilotDocument);
+    if (liveDocs.length > 0) {
+      pilot.onboarding = {
+        ...pilot.onboarding,
+        documents: liveDocs,
+      };
+      pilot.documentsMissing = liveDocs
+        .filter((d) => d.status === "missing" || d.status === "rejected" || d.status === "expired")
+        .map((d) => d.type);
+    }
+
+    return {
+      pilot,
+      rides: (live.recentRides ?? []).map((r) => mapBackendRide(r as never)),
+      documents: liveDocs,
+      vehicles: live.vehicles ?? [],
+      location: live.location,
+      stats: live.stats,
+      sheEligible: live.sheEligible ?? false,
+      raw: live,
+    };
+  }
+
+  const pilot = await getPilot(id);
+  const rides = (await listRides()).filter((r) => r.pilotId === id);
+  return {
+    pilot,
+    rides,
+    documents: [],
+    vehicles: [],
+    location: null,
+    stats: undefined,
+    sheEligible: false,
+    raw: null,
+  };
+}
+
+export async function approvePilot(pilotId: string, notes?: string) {
+  if (!isLiveAdminDataEnabled()) {
+    throw new ApiError("Pilot approval requires live backend mode", 400, "DEMO_ONLY");
+  }
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest(`/admin/pilots/${pilotId}/approve`, {
+    method: "POST",
+    body: { notes },
+  });
+}
+
+export async function rejectPilot(pilotId: string, reason: string) {
+  if (!isLiveAdminDataEnabled()) {
+    throw new ApiError("Pilot rejection requires live backend mode", 400, "DEMO_ONLY");
+  }
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest(`/admin/pilots/${pilotId}/reject`, {
+    method: "POST",
+    body: { reason },
+  });
+}
+
+export async function setPilotStatus(
+  pilotId: string,
+  status: "ACTIVE" | "SUSPENDED" | "INACTIVE",
+  reason?: string,
+) {
+  if (!isLiveAdminDataEnabled()) {
+    throw new ApiError("Pilot status changes require live backend mode", 400, "DEMO_ONLY");
+  }
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest(`/admin/pilots/${pilotId}/status`, {
+    method: "PATCH",
+    body: { status, reason },
+  });
 }
 
 export async function listVehicles(filters?: {
@@ -394,6 +681,32 @@ export async function listVehicles(filters?: {
   category?: string;
   assignment?: string;
 }): Promise<Vehicle[]> {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const { mapBackendVehicle, vehicleStatusFromVerification } = await import(
+      "@/services/admin-live-mappers"
+    );
+    const params = new URLSearchParams({ limit: "100", page: "1" });
+    if (filters?.q?.trim()) params.set("q", filters.q.trim());
+    if (filters?.category && filters.category !== "all") {
+      params.set("category", filters.category);
+    }
+    if (filters?.verification && filters.verification !== "all") {
+      params.set(
+        "status",
+        vehicleStatusFromVerification(filters.verification as never),
+      );
+    }
+    const live = await apiRequest<{ items: unknown[] }>(`/admin/vehicles?${params}`);
+    let rows = (live.items ?? []).map((row) => mapBackendVehicle(row as never));
+    // Backend vehicles always have a pilotId; keep filter for demo parity.
+    if (filters?.assignment === "assigned") {
+      rows = rows.filter((v) => Boolean(v.pilotId));
+    } else if (filters?.assignment === "unassigned") {
+      rows = rows.filter((v) => !v.pilotId);
+    }
+    return rows;
+  }
   await delay();
   let rows = [...demoVehicles];
   if (filters?.q) {
@@ -424,7 +737,7 @@ export async function listVehicles(filters?: {
 
 export type GlobalSearchHit = {
   id: string;
-  type: "ride" | "customer" | "pilot" | "vehicle";
+  type: "ride" | "customer" | "pilot" | "vehicle" | "sos";
   title: string;
   subtitle: string;
   href: string;
@@ -433,6 +746,79 @@ export type GlobalSearchHit = {
 export async function globalSearch(query: string): Promise<GlobalSearchHit[]> {
   const q = query.trim().toLowerCase();
   if (q.length < 1) return [];
+
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const live = await apiRequest<{
+      customers?: Array<{
+        id: string;
+        firstName?: string | null;
+        lastName?: string | null;
+        user?: { phone?: string | null };
+      }>;
+      pilots?: Array<{
+        id: string;
+        firstName?: string | null;
+        lastName?: string | null;
+        user?: { phone?: string | null };
+      }>;
+      rides?: Array<{
+        id: string;
+        rideNumber?: string | null;
+        status?: string;
+        pickupAddress?: string | null;
+        dropAddress?: string | null;
+      }>;
+      sos?: Array<{
+        id: string;
+        incidentNumber?: string | null;
+        status?: string;
+        severity?: string;
+      }>;
+    }>(`/admin/search?q=${encodeURIComponent(query.trim())}`);
+
+    const hits: GlobalSearchHit[] = [];
+    for (const c of live.customers ?? []) {
+      const name = [c.firstName, c.lastName].filter(Boolean).join(" ") || "Customer";
+      hits.push({
+        id: c.id,
+        type: "customer",
+        title: name,
+        subtitle: c.user?.phone ?? c.id,
+        href: `/customers/${c.id}`,
+      });
+    }
+    for (const p of live.pilots ?? []) {
+      const name = [p.firstName, p.lastName].filter(Boolean).join(" ") || "Pilot";
+      hits.push({
+        id: p.id,
+        type: "pilot",
+        title: name,
+        subtitle: p.user?.phone ?? p.id,
+        href: `/pilots/${p.id}`,
+      });
+    }
+    for (const r of live.rides ?? []) {
+      hits.push({
+        id: r.id,
+        type: "ride",
+        title: r.rideNumber ?? r.id,
+        subtitle: `${r.status ?? ""} · ${r.pickupAddress ?? "Pickup"} → ${r.dropAddress ?? "Drop"}`,
+        href: `/rides/${r.id}`,
+      });
+    }
+    for (const s of live.sos ?? []) {
+      hits.push({
+        id: s.id,
+        type: "sos",
+        title: s.incidentNumber ?? s.id,
+        subtitle: `${s.status ?? "OPEN"} · ${s.severity ?? ""}`,
+        href: `/safety/${s.id}`,
+      });
+    }
+    return hits.slice(0, 40);
+  }
+
   await delay(100);
 
   const hits: GlobalSearchHit[] = [];
@@ -511,24 +897,54 @@ export async function globalSearch(query: string): Promise<GlobalSearchHit[]> {
     }
   }
 
-  const order = { ride: 0, customer: 1, pilot: 2, vehicle: 3 } as const;
+  const order: Record<GlobalSearchHit["type"], number> = {
+    ride: 0,
+    customer: 1,
+    pilot: 2,
+    vehicle: 3,
+    sos: 4,
+  };
   return hits.sort((a, b) => order[a.type] - order[b.type]).slice(0, 12);
 }
 
 export async function getVehicle(id: string): Promise<Vehicle | null> {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const { mapBackendVehicle } = await import("@/services/admin-live-mappers");
+    const live = await apiRequest<unknown>(`/admin/vehicles/${id}`);
+    return mapBackendVehicle(live as never);
+  }
   await delay();
   return demoVehicles.find((v) => v.id === id) ?? null;
 }
 
+export async function setVehicleVerification(
+  vehicleId: string,
+  verification: import("@/types").VerificationStatus,
+  reason?: string,
+): Promise<Vehicle> {
+  if (!isLiveAdminDataEnabled()) {
+    throw new Error("Live backend required to update vehicle status");
+  }
+  const { apiRequest } = await import("@/lib/api-client");
+  const { mapBackendVehicle, vehicleStatusFromVerification } = await import(
+    "@/services/admin-live-mappers"
+  );
+  const live = await apiRequest<unknown>(`/admin/vehicles/${vehicleId}/status`, {
+    method: "PATCH",
+    body: {
+      status: vehicleStatusFromVerification(verification),
+      reason,
+    },
+  });
+  return mapBackendVehicle(live as never);
+}
+
 export async function listTransactions(): Promise<Transaction[]> {
-  if (useLiveAdminData()) {
-    try {
-      const { apiRequest } = await import("@/lib/api-client");
-      const live = await apiRequest<{ items: unknown[] }>("/admin/payments?limit=100&page=1");
-      return (live.items ?? []).map((row) => mapBackendPayment(row as never));
-    } catch {
-      /* fall through */
-    }
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const live = await apiRequest<{ items: unknown[] }>("/admin/payments?limit=100&page=1");
+    return (live.items ?? []).map((row) => mapBackendPayment(row as never));
   }
   await delay();
   return demoTransactions;
@@ -558,6 +974,124 @@ export async function getIncident(id: string): Promise<SosIncident | null> {
 export async function getLiveOperations(
   zoneId: ZoneSelectionId = ALL_ZONES_ID,
 ): Promise<LiveOperationsSnapshot> {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const live = await apiRequest<{
+      generatedAt?: string;
+      counts: {
+        activeRides: number;
+        searching: number;
+        inProgress: number;
+        openSos: number;
+        onlinePilots?: number;
+        busyPilots?: number;
+        stalePilotLocations?: number;
+      };
+      rides: unknown[];
+      pilots: Array<{
+        id: string;
+        firstName?: string | null;
+        lastName?: string | null;
+        availability?: string;
+        location?: {
+          latitude?: number | null;
+          longitude?: number | null;
+          recordedAt?: string | null;
+          stale?: boolean;
+        } | null;
+        vehicle?: {
+          plateNumber?: string | null;
+          category?: { code?: string | null } | null;
+        } | null;
+        activeRide?: { id?: string } | null;
+      }>;
+      sos: Array<{
+        id: string;
+        incidentNumber?: string;
+        status?: string;
+        severity?: string;
+        rideId?: string | null;
+        createdAt?: string;
+        lastLatitude?: number | null;
+        lastLongitude?: number | null;
+        lastLocationAt?: string | null;
+        triggerLatitude?: number | null;
+        triggerLongitude?: number | null;
+        locationStale?: boolean;
+      }>;
+    }>("/admin/live-operations");
+
+    const activeRides = (live.rides ?? []).map((r) => mapBackendRide(r as never));
+    const pilots: LivePilotPin[] = (live.pilots ?? []).map((p) => ({
+      id: p.id,
+      name: [p.firstName, p.lastName].filter(Boolean).join(" ") || "Pilot",
+      availability:
+        (p.availability ?? "").toUpperCase() === "BUSY"
+          ? "busy"
+          : (p.availability ?? "").toUpperCase() === "ONLINE"
+            ? "online"
+            : "offline",
+      latitude: p.location?.latitude ?? null,
+      longitude: p.location?.longitude ?? null,
+      recordedAt: p.location?.recordedAt ?? null,
+      stale: Boolean(p.location?.stale),
+      vehicleCategory: p.vehicle?.category?.code ?? null,
+      plateNumber: p.vehicle?.plateNumber ?? null,
+      activeRideId: p.activeRide?.id ?? null,
+    }));
+
+    const openSos: SosIncident[] = (live.sos ?? []).map((s) => {
+      const openedAt = s.createdAt ?? new Date().toISOString();
+      const severityRaw = (s.severity ?? "HIGH").toLowerCase();
+      const severity = (
+        ["low", "medium", "high", "critical"].includes(severityRaw) ? severityRaw : "high"
+      ) as SosIncident["severity"];
+      return {
+        id: s.id,
+        rideId: s.rideId ?? "",
+        reporter: "customer",
+        reporterName: s.incidentNumber ?? s.id,
+        pilotName: "—",
+        severity,
+        status: "open",
+        city: "Hyderabad",
+        zoneId: "gachibowli",
+        summary: `SOS ${s.incidentNumber ?? s.id} · ${s.status ?? "OPEN"}`,
+        openedAt,
+        updatedAt: openedAt,
+        lastLatitude: s.lastLatitude,
+        lastLongitude: s.lastLongitude,
+        triggerLatitude: s.triggerLatitude,
+        triggerLongitude: s.triggerLongitude,
+      } as SosIncident & {
+        lastLatitude?: number | null;
+        lastLongitude?: number | null;
+        triggerLatitude?: number | null;
+        triggerLongitude?: number | null;
+      };
+    });
+
+    return {
+      zoneId,
+      activeRides,
+      openSos,
+      pilots,
+      generatedAt: live.generatedAt,
+      isLive: true,
+      counts: {
+        activeRides: live.counts.activeRides,
+        searching: live.counts.searching,
+        inProgress: live.counts.inProgress,
+        openSos: live.counts.openSos,
+        criticalSos: openSos.filter((i) => i.severity === "critical").length,
+        onlinePilots: live.counts.onlinePilots,
+        busyPilots: live.counts.busyPilots,
+        stalePilotLocations: live.counts.stalePilotLocations,
+      },
+      byZone: [],
+    };
+  }
+
   await delay();
   const allActive = demoRides.filter((r) => LIVE_RIDE_STATUSES.has(r.status));
   const allOpenSos = demoIncidents.filter((i) => i.status !== "resolved");
@@ -585,6 +1119,7 @@ export async function getLiveOperations(
     zoneId,
     activeRides,
     openSos,
+    isLive: false,
     counts: {
       activeRides: activeRides.length,
       searching: activeRides.filter((r) => r.status === "searching").length,
@@ -605,6 +1140,24 @@ export async function listTickets(filters?: {
   category?: string;
   agent?: string;
 }): Promise<SupportTicket[]> {
+  if (isLiveAdminDataEnabled()) {
+    const { listLiveTickets } = await import("@/services/support");
+    const { items } = await listLiveTickets({
+      q: filters?.q,
+      status: filters?.status,
+    });
+    let rows = items;
+    if (filters?.priority && filters.priority !== "all") {
+      rows = rows.filter((t) => t.priority === filters.priority);
+    }
+    if (filters?.category && filters.category !== "all") {
+      rows = rows.filter((t) => t.category === filters.category);
+    }
+    if (filters?.agent && filters.agent !== "all") {
+      rows = rows.filter((t) => t.agentName === filters.agent);
+    }
+    return rows;
+  }
   await delay();
   let rows = [...demoTickets];
   if (filters?.q) {
@@ -641,18 +1194,54 @@ export async function listTickets(filters?: {
 }
 
 export async function getTicket(id: string): Promise<SupportTicket | null> {
+  if (isLiveAdminDataEnabled()) {
+    const { getLiveTicket } = await import("@/services/support");
+    return getLiveTicket(id);
+  }
   await delay();
   return demoTickets.find((t) => t.id === id) ?? null;
 }
 
+export async function updateTicketStatus(
+  id: string,
+  status: import("@/types").TicketStatus,
+  opts?: { assignToSelf?: boolean },
+) {
+  if (!isLiveAdminDataEnabled()) {
+    throw new Error("Live backend required to update tickets");
+  }
+  const { updateLiveTicket } = await import("@/services/support");
+  return updateLiveTicket(id, { status, assignToSelf: opts?.assignToSelf });
+}
+
 export async function getTicketStats() {
+  if (isLiveAdminDataEnabled()) {
+    const { listLiveTickets } = await import("@/services/support");
+    const { items, counts } = await listLiveTickets();
+    const openCount = (counts.open ?? 0) + (counts.investigating ?? 0);
+    return {
+      openCount,
+      avgResolutionMinutes: null as number | null,
+      csat: null as number | null,
+      resolvedCount: counts.resolved ?? 0,
+      byCategory: {
+        all: counts.all ?? items.length,
+        rider_experience: 0,
+        pilot_ops: 0,
+        payments: 0,
+        safety: 0,
+        app_bug: 0,
+        other: counts.all ?? items.length,
+      },
+    };
+  }
   await delay(80);
   const open = demoTickets.filter((t) => t.status !== "resolved");
   const resolved = demoTickets.filter((t) => t.status === "resolved");
   return {
     openCount: open.length,
-    avgResolutionMinutes: 74,
-    csat: 4.62,
+    avgResolutionMinutes: 74 as number | null,
+    csat: 4.62 as number | null,
     resolvedCount: resolved.length,
     byCategory: {
       all: demoTickets.length,
@@ -672,6 +1261,10 @@ export async function listBanners(): Promise<CmsBanner[]> {
 }
 
 export async function listPromos(): Promise<PromoCode[]> {
+  if (isLiveAdminDataEnabled()) {
+    const { listLivePromotions } = await import("@/services/support");
+    return listLivePromotions();
+  }
   await delay();
   return demoPromos;
 }
@@ -681,9 +1274,122 @@ export async function listAdmins(): Promise<AdminUser[]> {
   return demoAdmins;
 }
 
-export async function listAuditLogs(): Promise<AuditLog[]> {
+export async function listAuditLogs(filters?: {
+  entityType?: string;
+  action?: string;
+}): Promise<AuditLog[]> {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const params = new URLSearchParams({ limit: "100", page: "1" });
+    if (filters?.entityType) params.set("entityType", filters.entityType);
+    if (filters?.action) params.set("action", filters.action);
+    const live = await apiRequest<{
+      items: Array<{
+        id: string;
+        action: string;
+        entityType: string;
+        entityId?: string | null;
+        createdAt: string;
+        actor?: {
+          email?: string | null;
+          admin?: { firstName?: string | null; lastName?: string | null } | null;
+        } | null;
+      }>;
+    }>(`/admin/audit-logs?${params}`);
+
+    return (live.items ?? []).map((row) => {
+      const adminName = [row.actor?.admin?.firstName, row.actor?.admin?.lastName]
+        .filter(Boolean)
+        .join(" ");
+      return {
+        id: row.id,
+        actorName: adminName || row.actor?.email || "Admin",
+        action: row.action,
+        entity: row.entityType,
+        entityId: row.entityId ?? "",
+        createdAt: row.createdAt,
+      };
+    });
+  }
+
   await delay();
   return demoAuditLogs;
+}
+
+export async function listScheduledRides(filters?: {
+  attention?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+}): Promise<{
+  rides: Ride[];
+  attentionCounts: {
+    upcoming: number;
+    today: number;
+    unassigned: number;
+    late: number;
+    dispatching: number;
+    failed: number;
+  };
+  total: number;
+}> {
+  if (isLiveAdminDataEnabled()) {
+    const { apiRequest } = await import("@/lib/api-client");
+    const params = new URLSearchParams({ limit: "100", page: "1" });
+    if (filters?.attention) params.set("attention", filters.attention);
+    if (filters?.q) params.set("q", filters.q);
+    if (filters?.from) params.set("from", filters.from);
+    if (filters?.to) params.set("to", filters.to);
+    const live = await apiRequest<{
+      items: unknown[];
+      total: number;
+      attentionCounts: {
+        upcoming: number;
+        today: number;
+        unassigned: number;
+        late: number;
+        dispatching: number;
+        failed: number;
+      };
+    }>(`/admin/scheduled-rides?${params}`);
+
+    return {
+      rides: (live.items ?? []).map((row) => mapBackendRide(row as never)),
+      attentionCounts: live.attentionCounts,
+      total: live.total,
+    };
+  }
+
+  await delay();
+  const rides = demoRides.filter((r) => r.rideType === "scheduled");
+  return {
+    rides,
+    attentionCounts: {
+      upcoming: rides.length,
+      today: rides.length,
+      unassigned: rides.filter((r) => !r.pilotId).length,
+      late: 0,
+      dispatching: 0,
+      failed: 0,
+    },
+    total: rides.length,
+  };
+}
+
+export async function reviewPilotDocument(
+  pilotId: string,
+  documentId: string,
+  decision: "APPROVED" | "REJECTED",
+  reason?: string,
+) {
+  if (!isLiveAdminDataEnabled()) {
+    throw new ApiError("Document review requires live backend mode", 400, "DEMO_ONLY");
+  }
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest(`/admin/pilots/${pilotId}/documents/${documentId}/review`, {
+    method: "POST",
+    body: { decision, reason },
+  });
 }
 
 export async function listNotifications(): Promise<AdminNotification[]> {

@@ -28,6 +28,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
     setReady(true);
+    if (env.hasBackend && !env.demoMode && getStoredAccessToken()) {
+      void import("@/lib/admin-socket").then(({ connectAdminSocket }) => {
+        connectAdminSocket();
+      });
+    }
   }, [pathname, router]);
 
   if (!ready) {

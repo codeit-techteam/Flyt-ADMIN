@@ -25,7 +25,14 @@ import {
   verificationLabel,
   verificationTone,
 } from "@/lib/status";
-import { getPilot, getVehicle, listRides } from "@/services/data";
+import { env } from "@/config/env";
+import {
+  getDataMode,
+  getPilot,
+  getVehicle,
+  listRides,
+  setVehicleVerification,
+} from "@/services/data";
 import type { Pilot, PilotDocumentRecord, Ride, Vehicle, VerificationStatus } from "@/types";
 import {
   ArrowLeft,
@@ -50,7 +57,9 @@ export default function VehicleDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { push } = useToast();
+  const live = getDataMode() === "live" && !env.demoMode;
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
   const [pilot, setPilot] = useState<Pilot | null>(null);
   const [rides, setRides] = useState<Ride[]>([]);
@@ -58,27 +67,40 @@ export default function VehicleDetailPage() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    Promise.all([getVehicle(params.id), listRides()]).then(async ([v, allRides]) => {
-      if (cancelled) return;
-      setVehicle(v);
-      if (v?.pilotId) {
-        setPilot(await getPilot(v.pilotId));
-      } else {
-        setPilot(null);
+    void (async () => {
+      try {
+        const [v, allRides] = await Promise.all([getVehicle(params.id), listRides()]);
+        if (cancelled) return;
+        setVehicle(v);
+        if (v?.pilotId) {
+          try {
+            setPilot(await getPilot(v.pilotId));
+          } catch {
+            setPilot(null);
+          }
+        } else {
+          setPilot(null);
+        }
+        setRides(
+          allRides.filter(
+            (r) =>
+              (v?.pilotId && r.pilotId === v.pilotId) ||
+              (v?.pilotName && r.pilotName === v.pilotName),
+          ),
+        );
+      } catch (err) {
+        if (!cancelled) {
+          setVehicle(null);
+          push(err instanceof Error ? err.message : "Failed to load vehicle", "error");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setRides(
-        allRides.filter(
-          (r) =>
-            (v?.pilotId && r.pilotId === v.pilotId) ||
-            (v?.pilotName && r.pilotName === v.pilotName),
-        ),
-      );
-      setLoading(false);
-    });
+    })();
     return () => {
       cancelled = true;
     };
-  }, [params.id]);
+  }, [params.id, push]);
 
   const category = useMemo(
     () => (vehicle ? getRideCategory(vehicle.category) : undefined),
@@ -117,18 +139,32 @@ export default function VehicleDetailPage() {
     );
   }
 
-  function setVerification(next: VerificationStatus) {
-    setVehicle((prev) => (prev ? { ...prev, verification: next } : prev));
-    push(
-      next === "approved"
-        ? "Vehicle approved (local demo only)."
-        : next === "rejected"
-          ? "Vehicle rejected (local demo only)."
-          : next === "needs_correction"
-            ? "Correction requested (local demo only)."
-            : "Moved to under review (local demo only).",
-      "success",
-    );
+  async function setVerification(next: VerificationStatus) {
+    if (!vehicle) return;
+    if (!live) {
+      setVehicle({ ...vehicle, verification: next });
+      push("Vehicle status updated (demo only).", "success");
+      return;
+    }
+    setBusy(true);
+    try {
+      const updated = await setVehicleVerification(vehicle.id, next);
+      setVehicle(updated);
+      push(
+        next === "approved"
+          ? "Vehicle set ACTIVE."
+          : next === "rejected"
+            ? "Vehicle rejected."
+            : next === "needs_correction"
+              ? "Vehicle set inactive."
+              : "Vehicle moved to pending.",
+        "success",
+      );
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Failed to update vehicle status", "error");
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (loading) {
@@ -147,7 +183,7 @@ export default function VehicleDetailPage() {
     return (
       <EmptyState
         title="Vehicle not found"
-        description="This fleet record is not in the demo dataset."
+        description={live ? "No vehicle with this ID in the fleet registry." : "This fleet record is not in the demo dataset."}
         actionLabel="Back to vehicles"
         onAction={() => router.push("/vehicles")}
       />
@@ -514,15 +550,18 @@ export default function VehicleDetailPage() {
                 <Button
                   variant="outline"
                   className="w-full justify-start"
-                  onClick={() => setVerification("needs_correction")}
+                  disabled={busy}
+                  loading={busy}
+                  onClick={() => void setVerification("needs_correction")}
                 >
                   <FileWarning className="h-4 w-4" />
-                  Request correction
+                  Set inactive
                 </Button>
                 <Button
                   variant="danger"
                   className="w-full justify-start"
-                  onClick={() => setVerification("rejected")}
+                  disabled={busy}
+                  onClick={() => void setVerification("rejected")}
                 >
                   <Ban className="h-4 w-4" />
                   Revoke approval
@@ -532,7 +571,9 @@ export default function VehicleDetailPage() {
               <>
                 <Button
                   className="w-full justify-start"
-                  onClick={() => setVerification("approved")}
+                  disabled={busy}
+                  loading={busy}
+                  onClick={() => void setVerification("approved")}
                 >
                   <BadgeCheck className="h-4 w-4" />
                   Approve vehicle
@@ -540,15 +581,17 @@ export default function VehicleDetailPage() {
                 <Button
                   variant="outline"
                   className="w-full justify-start"
-                  onClick={() => setVerification("needs_correction")}
+                  disabled={busy}
+                  onClick={() => void setVerification("needs_correction")}
                 >
                   <FileWarning className="h-4 w-4" />
-                  Request correction
+                  Set inactive
                 </Button>
                 <Button
                   variant="danger"
                   className="w-full justify-start"
-                  onClick={() => setVerification("rejected")}
+                  disabled={busy}
+                  onClick={() => void setVerification("rejected")}
                 >
                   <Ban className="h-4 w-4" />
                   Reject vehicle

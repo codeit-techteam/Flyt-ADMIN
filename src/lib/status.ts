@@ -11,6 +11,7 @@ import type {
 } from "@/types";
 
 export const rideStatusLabel: Record<RideStatus, string> = {
+  scheduled: "Scheduled",
   requested: "Requested",
   searching: "Searching",
   assigned: "Assigned",
@@ -59,6 +60,8 @@ export function rideTone(status: RideStatus): BadgeTone {
       return "danger";
     case "in_progress":
     case "arrived":
+      return "info";
+    case "scheduled":
       return "info";
     case "searching":
     case "requested":

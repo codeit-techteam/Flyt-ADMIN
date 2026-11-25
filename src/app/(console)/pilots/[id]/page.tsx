@@ -16,12 +16,20 @@ import {
   languageLabel,
   ownershipLabel,
   pilotCategoryLabel,
-  pilotDocumentLabel,
 } from "@/config/pilot-documents";
 import { cn } from "@/lib/cn";
 import { formatDate, formatPhone } from "@/lib/format";
 import { rideStatusLabel, rideTone, verificationLabel, verificationTone } from "@/lib/status";
-import { getPilot, getVehicle, listRides, listTickets } from "@/services/data";
+import { DocumentReviewGrid } from "@/components/pilots/document-review-grid";
+import {
+  approvePilot,
+  getPilotDetailBundle,
+  getVehicle,
+  listTickets,
+  rejectPilot,
+  reviewPilotDocument,
+  setPilotStatus,
+} from "@/services/data";
 import type { Pilot, Ride, SupportTicket, Vehicle, VerificationStatus } from "@/types";
 import {
   ArrowLeft,
@@ -46,40 +54,66 @@ export default function PilotDetailPage() {
   const [rides, setRides] = useState<Ride[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [confirm, setConfirm] = useState<VerificationStatus | null>(null);
+  const [reviewingDocId, setReviewingDocId] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    getPilot(params.id).then(async (p) => {
-      setPilot(p);
-      if (p?.vehicleId) {
-        setVehicle(await getVehicle(p.vehicleId));
-      } else {
-        setVehicle(null);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const bundle = await getPilotDetailBundle(params.id);
+        if (cancelled) return;
+        setPilot(bundle.pilot);
+        setRides(bundle.rides);
+        if (bundle.pilot?.vehicleId) {
+          setVehicle(await getVehicle(bundle.pilot.vehicleId));
+        } else {
+          setVehicle(null);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          push(error instanceof Error ? error.message : "Failed to load Pilot", "error");
+        }
       }
-    });
-    Promise.all([listRides(), listTickets()]).then(([allRides, allTickets]) => {
-      setRides(allRides.filter((r) => r.pilotId === params.id));
-      setTickets(allTickets.filter((t) => t.requesterId === params.id));
-    });
-  }, [params.id]);
+      const allTickets = await listTickets().catch(() => [] as SupportTicket[]);
+      if (!cancelled) {
+        setTickets(allTickets.filter((t) => t.requesterId === params.id));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [params.id, push, reloadKey]);
 
   if (!pilot) return <p className="text-sm text-muted">Loading Pilot…</p>;
 
   const current = pilot;
 
-  function applyDecision(next: VerificationStatus) {
+  async function applyDecision(next: VerificationStatus) {
     const wasApproved = current.verification === "approved";
-    setPilot((prev) => (prev ? { ...prev, verification: next } : prev));
-    setConfirm(null);
-    push(
-      next === "approved"
-        ? "Pilot approved (local demo only)."
-        : next === "rejected"
-          ? wasApproved
-            ? "Approval revoked (local demo only)."
-            : "Pilot rejected (local demo only)."
-          : "Correction requested (local demo only).",
-      "success",
-    );
+    try {
+      if (next === "approved") {
+        await approvePilot(current.id);
+        setPilot((prev) => (prev ? { ...prev, verification: "approved", status: "offline" } : prev));
+        push("Pilot approved and set ACTIVE.", "success");
+      } else if (next === "rejected") {
+        if (wasApproved) {
+          await setPilotStatus(current.id, "SUSPENDED", "Approval revoked by admin");
+          setPilot((prev) => (prev ? { ...prev, verification: "rejected", status: "suspended" } : prev));
+          push("Pilot approval revoked / suspended.", "success");
+        } else {
+          await rejectPilot(current.id, "Rejected by admin from FLYT Admin Console");
+          setPilot((prev) => (prev ? { ...prev, verification: "rejected" } : prev));
+          push("Pilot rejected.", "success");
+        }
+      } else {
+        push("Request for correction is not yet wired to a backend document-review endpoint.", "error");
+      }
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Action failed", "error");
+    } finally {
+      setConfirm(null);
+    }
   }
 
   const confirmCopy =
@@ -369,7 +403,7 @@ export default function PilotDetailPage() {
                         : "Awaiting verification"}
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
-                  Status · {verificationLabel[pilot.verification]} · demo actions only
+                  Status · {verificationLabel[pilot.verification]} · backend-enforced
                 </p>
               </div>
             </div>
@@ -516,27 +550,38 @@ export default function PilotDetailPage() {
           />
           <CardBody>
             {onboarding.documents.length === 0 ? (
-              <p className="text-sm text-muted">No documents in onboarding payload.</p>
+              <p className="text-sm text-muted">No documents uploaded yet.</p>
             ) : (
-              <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {onboarding.documents.map((doc) => (
-                  <li
-                    key={doc.type}
-                    className="flex items-start justify-between gap-3 rounded-xl border border-border px-3 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium">{pilotDocumentLabel(doc.type)}</p>
-                      {doc.fileName ? (
-                        <p className="truncate text-xs text-muted">{doc.fileName}</p>
-                      ) : null}
-                      {doc.rejectionReason ? (
-                        <p className="mt-1 text-xs text-danger">{doc.rejectionReason}</p>
-                      ) : null}
-                    </div>
-                    <Badge tone={documentStatusTone(doc.status)}>{documentStatusLabel[doc.status]}</Badge>
-                  </li>
-                ))}
-              </ul>
+              <DocumentReviewGrid
+                documents={onboarding.documents}
+                selfie={onboarding.identitySelfie}
+                pilotId={pilot.id}
+                reviewingId={reviewingDocId}
+                onReview={async (documentId, decision) => {
+                  let reason: string | undefined;
+                  if (decision === "REJECTED") {
+                    const entered = window.prompt("Rejection reason (required):", "");
+                    if (!entered || entered.trim().length < 3) {
+                      push("Rejection reason is required (min 3 characters).", "error");
+                      return;
+                    }
+                    reason = entered.trim();
+                  }
+                  setReviewingDocId(documentId);
+                  try {
+                    await reviewPilotDocument(pilot.id, documentId, decision, reason);
+                    push(
+                      decision === "APPROVED" ? "Document approved." : "Document rejected.",
+                      "success",
+                    );
+                    setReloadKey((k) => k + 1);
+                  } catch (error) {
+                    push(error instanceof Error ? error.message : "Document review failed", "error");
+                  } finally {
+                    setReviewingDocId(null);
+                  }
+                }}
+              />
             )}
           </CardBody>
         </Card>
@@ -593,7 +638,7 @@ export default function PilotDetailPage() {
       <Dialog
         open={Boolean(confirm)}
         title={confirmCopy.title}
-        description="Local demo only — not saved to a server."
+        description="This action is enforced by FLYT Backend and written to the admin audit log."
         onClose={() => setConfirm(null)}
       >
         <p className="mb-4 text-sm text-muted">{confirmCopy.body}</p>
@@ -603,7 +648,7 @@ export default function PilotDetailPage() {
           </Button>
           <Button
             variant={confirm === "rejected" ? "danger" : "primary"}
-            onClick={() => confirm && applyDecision(confirm)}
+            onClick={() => confirm && void applyDecision(confirm)}
           >
             {confirmCopy.confirmLabel}
           </Button>

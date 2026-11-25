@@ -35,16 +35,17 @@ function RidesContent() {
   const [zoneId, setZoneId] = useState(searchParams.get("zoneId") ?? ALL_ZONES_ID);
   const [assignment, setAssignment] = useState(searchParams.get("assignment") ?? "all");
   const [payment, setPayment] = useState(searchParams.get("payment") ?? "all");
+  const [rideType, setRideType] = useState(searchParams.get("rideType") ?? "all");
   const [rows, setRows] = useState<Ride[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
-    listRides({ q, status, category, mode, zoneId, assignment, payment }).then((data) => {
+    listRides({ q, status, category, mode, zoneId, assignment, payment, rideType }).then((data) => {
       setRows(data);
       setLoading(false);
     });
-  }, [q, status, category, mode, zoneId, assignment, payment]);
+  }, [q, status, category, mode, zoneId, assignment, payment, rideType]);
 
   const resetFilters = () => {
     setQ("");
@@ -54,6 +55,7 @@ function RidesContent() {
     setZoneId(ALL_ZONES_ID);
     setAssignment("all");
     setPayment("all");
+    setRideType("all");
   };
 
   const columns: Column<Ride>[] = [
@@ -94,6 +96,15 @@ function RidesContent() {
       render: (r) => <Badge tone={rideTone(r.status)}>{rideStatusLabel[r.status]}</Badge>,
     },
     {
+      key: "type",
+      header: "Type",
+      render: (r) => (
+        <Badge tone={r.rideType === "scheduled" ? "info" : "neutral"}>
+          {r.rideType === "scheduled" ? "Scheduled" : "Immediate"}
+        </Badge>
+      ),
+    },
+    {
       key: "category",
       header: "Category",
       render: (r) => <span>{rideCategoryShortLabel(r.vehicleCategory)}</span>,
@@ -117,8 +128,12 @@ function RidesContent() {
     },
     {
       key: "time",
-      header: "Requested",
-      render: (r) => <span className="text-xs text-muted">{formatDateTime(r.requestedAt)}</span>,
+      header: "Pickup / requested",
+      render: (r) => (
+        <span className="text-xs text-muted">
+          {formatDateTime(r.scheduledPickupAt ?? r.requestedAt)}
+        </span>
+      ),
     },
   ];
 
@@ -188,6 +203,11 @@ function RidesContent() {
                 {label}
               </option>
             ))}
+          </Select>
+          <Select label="Ride type" value={rideType} onChange={(e) => setRideType(e.target.value)}>
+            <option value="all">All types</option>
+            <option value="scheduled">Scheduled</option>
+            <option value="immediate">Immediate</option>
           </Select>
           <div className="flex items-end">
             <Button variant="outline" className="w-full" onClick={resetFilters}>

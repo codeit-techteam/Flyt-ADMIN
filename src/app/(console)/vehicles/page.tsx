@@ -141,7 +141,7 @@ function VehiclesContent() {
     <div className="space-y-4">
       <PageHeader
         title="Vehicles"
-        description="Fleet directory for Hyderabad — click a row for full vehicle details."
+        description="Fleet registry — plate, category, linked Pilot, and verification status."
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

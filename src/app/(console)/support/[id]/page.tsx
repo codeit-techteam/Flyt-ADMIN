@@ -4,7 +4,10 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { env } from "@/config/env";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import {
   ticketCategoryLabel,
@@ -14,44 +17,86 @@ import {
   ticketStatusLabel,
   ticketStatusTone,
 } from "@/lib/status";
-import { getTicket } from "@/services/data";
+import { getDataMode, getTicket, updateTicketStatus } from "@/services/data";
 import type { SupportTicket, TicketStatus } from "@/types";
-import { ArrowLeft, Clock3, LifeBuoy, MessageSquare } from "lucide-react";
+import { ArrowLeft, Clock3, LifeBuoy, MessageSquare, UserPlus } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
 
 export default function SupportTicketDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const { push } = useToast();
+  const live = getDataMode() === "live" && !env.demoMode;
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [ticket, setTicket] = useState<SupportTicket | null>(null);
 
-  useEffect(() => {
-    getTicket(params.id).then(setTicket);
-  }, [params.id]);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setTicket(await getTicket(params.id));
+    } catch (err) {
+      setTicket(null);
+      push(err instanceof Error ? err.message : "Failed to load ticket", "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [params.id, push]);
 
-  if (!ticket) {
-    return <p className="text-sm text-muted">Loading ticket…</p>;
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function setStatus(status: TicketStatus, assignToSelf = false) {
+    if (!ticket) return;
+    if (!live) {
+      setTicket({
+        ...ticket,
+        status,
+        updatedAt: new Date().toISOString(),
+        slaMinutesLeft: status === "resolved" ? null : ticket.slaMinutesLeft,
+      });
+      push(`Ticket marked ${ticketStatusLabel[status]} (demo).`, "success");
+      return;
+    }
+    setBusy(true);
+    try {
+      const updated = await updateTicketStatus(ticket.id, status, { assignToSelf });
+      setTicket(updated);
+      push(`Ticket marked ${ticketStatusLabel[updated.status]}.`, "success");
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Update failed", "error");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function setStatus(status: TicketStatus) {
-    setTicket((prev) =>
-      prev
-        ? {
-            ...prev,
-            status,
-            updatedAt: new Date().toISOString(),
-            slaMinutesLeft: status === "resolved" ? null : prev.slaMinutesLeft,
-          }
-        : prev,
+  if (loading) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-48" />
+      </div>
     );
-    push(`Ticket marked ${ticketStatusLabel[status]} (demo).`, "success");
+  }
+
+  if (!ticket) {
+    return (
+      <EmptyState
+        title="Ticket not found"
+        description="This support ticket is not available."
+        actionLabel="Back to queue"
+        onAction={() => router.push("/support")}
+      />
+    );
   }
 
   return (
     <div>
       <PageHeader
-        title={`#${ticket.id}`}
+        title={`#${ticket.id.slice(0, 8)}`}
         description={ticket.subject}
         actions={
           <Link href="/support">
@@ -76,7 +121,14 @@ export default function SupportTicketDetailPage() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader title="Ticket details" description={ticket.city} />
+          <CardHeader
+            title="Ticket details"
+            description={
+              live
+                ? "Live SupportTicket — category/priority/SLA fields are defaults until schema expands."
+                : ticket.city
+            }
+          />
           <CardBody className="space-y-4 text-sm">
             <p className="leading-relaxed text-ink">{ticket.description}</p>
             <div className="grid gap-3 rounded-xl bg-ground/70 p-4 sm:grid-cols-2">
@@ -84,7 +136,7 @@ export default function SupportTicketDetailPage() {
               <Meta
                 label="Requester ID"
                 value={
-                  ticket.requesterType === "customer" ? (
+                  ticket.requesterId ? (
                     <Link
                       href={`/customers/${ticket.requesterId}`}
                       className="font-semibold text-flyt-purple hover:underline"
@@ -92,12 +144,7 @@ export default function SupportTicketDetailPage() {
                       {ticket.requesterId}
                     </Link>
                   ) : (
-                    <Link
-                      href={`/pilots/${ticket.requesterId}`}
-                      className="font-semibold text-flyt-purple hover:underline"
-                    >
-                      {ticket.requesterId}
-                    </Link>
+                    "—"
                   )
                 }
               />
@@ -125,7 +172,9 @@ export default function SupportTicketDetailPage() {
                 value={
                   ticket.slaMinutesLeft === null
                     ? "Closed"
-                    : `${ticket.slaMinutesLeft} minutes remaining`
+                    : live
+                      ? "Not tracked yet"
+                      : `${ticket.slaMinutesLeft} minutes remaining`
                 }
               />
             </div>
@@ -134,21 +183,44 @@ export default function SupportTicketDetailPage() {
 
         <div className="space-y-4">
           <Card>
-            <CardHeader title="Actions" description="Local demo updates only." />
+            <CardHeader
+              title="Actions"
+              description={live ? "Updates write to Postgres and audit log." : "Local demo updates only."}
+            />
             <CardBody className="flex flex-col gap-2">
-              <Button onClick={() => setStatus("investigating")}>
+              {live ? (
+                <Button
+                  variant="outline"
+                  disabled={busy || Boolean(ticket.agentName)}
+                  onClick={() => void setStatus("investigating", true)}
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Assign to me
+                </Button>
+              ) : null}
+              <Button disabled={busy} onClick={() => void setStatus("investigating", true)}>
                 <MessageSquare className="h-4 w-4" />
                 Start investigating
               </Button>
-              <Button variant="outline" onClick={() => setStatus("awaiting_info")}>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => void setStatus("awaiting_info")}
+              >
                 Request more info
               </Button>
-              <Button variant="secondary" onClick={() => setStatus("escalated")}>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void setStatus("escalated")}
+              >
                 Escalate
               </Button>
               <Button
                 className="bg-success hover:bg-green-700"
-                onClick={() => setStatus("resolved")}
+                disabled={busy}
+                loading={busy}
+                onClick={() => void setStatus("resolved")}
               >
                 Mark resolved
               </Button>
@@ -160,7 +232,7 @@ export default function SupportTicketDetailPage() {
             <CardBody className="space-y-3 text-sm">
               <div className="flex items-center gap-2 rounded-xl bg-flyt-purple-soft/60 px-3 py-2.5 text-flyt-purple">
                 <LifeBuoy className="h-4 w-4" />
-                <span className="font-semibold">Hyderabad support desk</span>
+                <span className="font-semibold">Support desk</span>
               </div>
               <div className="flex items-center gap-2 text-muted">
                 <Clock3 className="h-4 w-4" />
@@ -175,7 +247,7 @@ export default function SupportTicketDetailPage() {
           <CardBody>
             <ol className="relative space-y-0 border-l border-border pl-4">
               {[
-                { label: "Ticket created", at: ticket.createdAt, detail: ticket.channel },
+                { label: "Ticket created", at: ticket.createdAt, detail: true },
                 {
                   label: ticket.agentName ? `Assigned to ${ticket.agentName}` : "Waiting for assignment",
                   at: ticket.createdAt,

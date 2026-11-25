@@ -1,7 +1,7 @@
 "use client";
 
 import { Map, Marker, useMap } from "@vis.gl/react-google-maps";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import {
   HYDERABAD_MAP_CENTER,
   ZONE_CENTROIDS,
@@ -15,21 +15,70 @@ export type MapPin = {
   lat: number;
   lng: number;
   label: string;
-  kind: "ride" | "sos" | "pilot";
+  kind: "ride" | "sos" | "pilot" | "pickup" | "drop";
 };
 
 function pinsFromSnapshot(snapshot: LiveOperationsSnapshot): MapPin[] {
   const pins: MapPin[] = [];
 
   for (const ride of snapshot.activeRides) {
-    const zone = ride.zoneId ? ZONE_CENTROIDS[ride.zoneId] : null;
-    if (!zone) continue;
+    if (ride.pickupLat != null && ride.pickupLng != null) {
+      pins.push({
+        id: `pickup-${ride.id}`,
+        lat: ride.pickupLat,
+        lng: ride.pickupLng,
+        label: `Pickup · ${ride.customerName}`,
+        kind: "pickup",
+      });
+    } else if (ride.zoneId && ZONE_CENTROIDS[ride.zoneId] && !snapshot.isLive) {
+      // Demo-only fallback: zone centroid. Never invent motion for live mode.
+      const zone = ZONE_CENTROIDS[ride.zoneId]!;
+      pins.push({
+        id: `ride-${ride.id}`,
+        lat: zone.lat,
+        lng: zone.lng,
+        label: `${ride.customerName} · ${ride.status}`,
+        kind: "ride",
+      });
+    }
+
+    if (ride.dropLat != null && ride.dropLng != null) {
+      pins.push({
+        id: `drop-${ride.id}`,
+        lat: ride.dropLat,
+        lng: ride.dropLng,
+        label: `Drop · ${ride.destination}`,
+        kind: "drop",
+      });
+    }
+
+    const pilotLoc = ride.pilotLocation;
+    if (
+      pilotLoc &&
+      !pilotLoc.stale &&
+      pilotLoc.latitude != null &&
+      pilotLoc.longitude != null
+    ) {
+      pins.push({
+        id: `pilot-on-ride-${ride.pilotId ?? ride.id}`,
+        lat: pilotLoc.latitude,
+        lng: pilotLoc.longitude,
+        label: `Pilot · ${ride.pilotName ?? "Assigned"}`,
+        kind: "pilot",
+      });
+    }
+  }
+
+  for (const pilot of snapshot.pilots ?? []) {
+    if (pilot.stale || pilot.latitude == null || pilot.longitude == null) continue;
+    // Skip duplicates already drawn from ride assignment
+    if (pins.some((p) => p.id === `pilot-on-ride-${pilot.id}`)) continue;
     pins.push({
-      id: `ride-${ride.id}`,
-      lat: zone.lat + jitter(ride.id, 0),
-      lng: zone.lng + jitter(ride.id, 1),
-      label: `${ride.customerName} · ${ride.status}`,
-      kind: "ride",
+      id: `pilot-${pilot.id}`,
+      lat: pilot.latitude,
+      lng: pilot.longitude,
+      label: `${pilot.name} · ${pilot.availability}`,
+      kind: "pilot",
     });
   }
 
@@ -66,16 +115,7 @@ function sosCoords(sos: SosIncident): { lat: number; lng: number } | null {
   if (anySos.location?.latitude != null && anySos.location?.longitude != null) {
     return { lat: Number(anySos.location.latitude), lng: Number(anySos.location.longitude) };
   }
-  if (anySos.zoneId && ZONE_CENTROIDS[anySos.zoneId]) {
-    return ZONE_CENTROIDS[anySos.zoneId]!;
-  }
   return null;
-}
-
-function jitter(seed: string, lane: number): number {
-  let h = lane + 1;
-  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 997;
-  return ((h % 20) - 10) * 0.0008;
 }
 
 function FitBounds({ pins }: { pins: MapPin[] }) {
@@ -94,22 +134,46 @@ function FitBounds({ pins }: { pins: MapPin[] }) {
   return null;
 }
 
+function markerColor(kind: MapPin["kind"]): string {
+  switch (kind) {
+    case "sos":
+      return "#DC2626";
+    case "pilot":
+      return "#105C3A";
+    case "pickup":
+      return "#2563EB";
+    case "drop":
+      return "#7C3AED";
+    default:
+      return "#0F766E";
+  }
+}
+
 function MapCanvas({
   snapshot,
   showRides = true,
   showSos = true,
+  showPilots = true,
   className,
 }: {
   snapshot: LiveOperationsSnapshot;
   showRides?: boolean;
   showSos?: boolean;
+  showPilots?: boolean;
   className?: string;
 }) {
-  const pins = pinsFromSnapshot(snapshot).filter((p) => {
-    if (p.kind === "ride" && !showRides) return false;
-    if (p.kind === "sos" && !showSos) return false;
-    return true;
-  });
+  const pins = useMemo(
+    () =>
+      pinsFromSnapshot(snapshot).filter((p) => {
+        if ((p.kind === "ride" || p.kind === "pickup" || p.kind === "drop") && !showRides) {
+          return false;
+        }
+        if (p.kind === "sos" && !showSos) return false;
+        if (p.kind === "pilot" && !showPilots) return false;
+        return true;
+      }),
+    [snapshot, showRides, showSos, showPilots],
+  );
 
   return (
     <div className={className ?? "h-[420px] w-full overflow-hidden rounded-xl border border-border"}>
@@ -125,7 +189,7 @@ function MapCanvas({
           <Marker
             key={pin.id}
             position={{ lat: pin.lat, lng: pin.lng }}
-            title={pin.label}
+            title={`${pin.label} (${markerColor(pin.kind)})`}
           />
         ))}
       </Map>
@@ -137,6 +201,7 @@ export function OperationsMap(props: {
   snapshot: LiveOperationsSnapshot;
   showRides?: boolean;
   showSos?: boolean;
+  showPilots?: boolean;
   className?: string;
 }) {
   if (!isAdminMapsConfigured()) {

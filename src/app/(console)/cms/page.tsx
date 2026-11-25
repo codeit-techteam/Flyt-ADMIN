@@ -8,25 +8,39 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
-import { formatDate } from "@/lib/format";
-import { listBanners, listPromos } from "@/services/data";
+import { env } from "@/config/env";
+import { formatDate, formatInr } from "@/lib/format";
+import { getDataMode, listBanners, listPromos } from "@/services/data";
+import { createLivePromotion, setPromotionActive } from "@/services/support";
 import type { CmsBanner, PromoCode } from "@/types";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export default function CmsPage() {
   const { push } = useToast();
+  const live = getDataMode() === "live" && !env.demoMode;
   const [banners, setBanners] = useState<CmsBanner[]>([]);
   const [promos, setPromos] = useState<PromoCode[]>([]);
   const [open, setOpen] = useState(false);
+  const [promoOpen, setPromoOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [placement, setPlacement] = useState("home_hero");
+  const [busy, setBusy] = useState(false);
+  const [promoCode, setPromoCode] = useState("");
+  const [promoType, setPromoType] = useState<"percent" | "flat">("percent");
+  const [promoValue, setPromoValue] = useState("10");
+  const [promoDays, setPromoDays] = useState("30");
+
+  const load = useCallback(async () => {
+    const [b, p] = await Promise.all([listBanners(), listPromos()]);
+    setBanners(b);
+    setPromos(p);
+  }, []);
 
   useEffect(() => {
-    Promise.all([listBanners(), listPromos()]).then(([b, p]) => {
-      setBanners(b);
-      setPromos(p);
-    });
-  }, []);
+    void load().catch((err) =>
+      push(err instanceof Error ? err.message : "Failed to load CMS", "error"),
+    );
+  }, [load, push]);
 
   function createBanner() {
     if (!title.trim()) {
@@ -48,15 +62,80 @@ export default function CmsPage() {
     push("Banner saved locally as draft. Not published to mobile apps.", "success");
   }
 
+  async function togglePromo(promo: PromoCode) {
+    if (!live) {
+      push("Connect live API to pause/activate promotions.", "info");
+      return;
+    }
+    setBusy(true);
+    try {
+      const next = await setPromotionActive(promo.id, promo.status !== "active");
+      setPromos((prev) => prev.map((p) => (p.id === next.id ? next : p)));
+      push(next.status === "active" ? "Promo activated." : "Promo paused.", "success");
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Update failed", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createPromo() {
+    if (!live) {
+      push("Connect live API to create promotions.", "info");
+      return;
+    }
+    const value = Number(promoValue);
+    const days = Number(promoDays);
+    if (!promoCode.trim() || !Number.isFinite(value) || value < 0) {
+      push("Code and discount value are required.", "error");
+      return;
+    }
+    if (!Number.isFinite(days) || days < 1) {
+      push("Duration must be at least 1 day.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const startsAt = new Date();
+      const endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+      const created = await createLivePromotion({
+        code: promoCode.trim().toUpperCase(),
+        discountType: promoType,
+        discountValue: value,
+        startsAt: startsAt.toISOString(),
+        endsAt: endsAt.toISOString(),
+      });
+      setPromos((prev) => [created, ...prev]);
+      setPromoCode("");
+      setPromoOpen(false);
+      push("Promo code created.", "success");
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Create failed", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader
         title="CMS"
-        description="Banners, media, and promo codes. Changes are local demos — not live in rider/Pilot apps."
+        description={
+          live
+            ? "Promo codes are live against Promotion. Banners remain local until a CMS banner model ships."
+            : "Banners, media, and promo codes. Changes are local demos — not live in rider/Pilot apps."
+        }
         actions={
-          <Button size="sm" onClick={() => setOpen(true)}>
-            Create banner
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {live ? (
+              <Button size="sm" variant="outline" onClick={() => setPromoOpen(true)}>
+                Create promo
+              </Button>
+            ) : null}
+            <Button size="sm" onClick={() => setOpen(true)}>
+              Create banner
+            </Button>
+          </div>
         }
       />
 
@@ -85,7 +164,7 @@ export default function CmsPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Banner management" />
+          <CardHeader title="Banner management" description="Local drafts only" />
           <CardBody className="space-y-3">
             {banners.map((banner) => (
               <div key={banner.id} className="rounded-lg border border-border p-3">
@@ -111,6 +190,8 @@ export default function CmsPage() {
                 </div>
                 <div className="mt-3 overflow-hidden rounded-md bg-ground">
                   {banner.imageUrl ? (
+                    // External CMS preview URLs are not in next/image remotePatterns.
+                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={banner.imageUrl}
                       alt={banner.title}
@@ -129,26 +210,47 @@ export default function CmsPage() {
 
         <div className="space-y-4">
           <Card>
-            <CardHeader title="Offers & promo codes" />
+            <CardHeader
+              title="Offers & promo codes"
+              description={live ? "Live Promotion records" : "Demo promos"}
+            />
             <CardBody className="space-y-2">
-              {promos.map((promo) => (
-                <div
-                  key={promo.id}
-                  className="flex items-center justify-between rounded-lg bg-ground px-3 py-2"
-                >
-                  <div>
-                    <p className="font-mono text-sm font-semibold">{promo.code}</p>
-                    <p className="text-xs text-muted">
-                      {promo.discountType === "flat"
-                        ? `₹${promo.discountValue} off`
-                        : `${promo.discountValue}% off`}{" "}
-                      · used {promo.usageCount}
-                      {promo.maxUsage ? ` / ${promo.maxUsage}` : ""}
-                    </p>
+              {promos.length === 0 ? (
+                <p className="text-sm text-muted">No promo codes yet.</p>
+              ) : (
+                promos.map((promo) => (
+                  <div
+                    key={promo.id}
+                    className="flex items-center justify-between gap-3 rounded-lg bg-ground px-3 py-2"
+                  >
+                    <div>
+                      <p className="font-mono text-sm font-semibold">{promo.code}</p>
+                      <p className="text-xs text-muted">
+                        {promo.discountType === "flat"
+                          ? `${formatInr(promo.discountValue)} off`
+                          : `${promo.discountValue}% off`}{" "}
+                        · used {promo.usageCount}
+                        {promo.maxUsage ? ` / ${promo.maxUsage}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={promo.status === "active" ? "success" : "warning"}>
+                        {promo.status}
+                      </Badge>
+                      {live && promo.status !== "expired" ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void togglePromo(promo)}
+                        >
+                          {promo.status === "active" ? "Pause" : "Activate"}
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
-                  <Badge tone={promo.status === "active" ? "success" : "warning"}>{promo.status}</Badge>
-                </div>
-              ))}
+                ))
+              )}
             </CardBody>
           </Card>
           <Card>
@@ -189,6 +291,50 @@ export default function CmsPage() {
               Cancel
             </Button>
             <Button onClick={createBanner}>Save draft</Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={promoOpen}
+        onClose={() => setPromoOpen(false)}
+        title="Create promo code"
+        description="Writes a Promotion row. Fare engines must still consume the code at checkout."
+      >
+        <div className="space-y-3">
+          <Input
+            label="Code"
+            value={promoCode}
+            onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+            placeholder="FLYTFIRST"
+          />
+          <Select
+            label="Discount type"
+            value={promoType}
+            onChange={(e) => setPromoType(e.target.value as "percent" | "flat")}
+          >
+            <option value="percent">Percent</option>
+            <option value="flat">Flat (INR)</option>
+          </Select>
+          <Input
+            label="Value"
+            value={promoValue}
+            onChange={(e) => setPromoValue(e.target.value)}
+            inputMode="decimal"
+          />
+          <Input
+            label="Valid for (days)"
+            value={promoDays}
+            onChange={(e) => setPromoDays(e.target.value)}
+            inputMode="numeric"
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setPromoOpen(false)}>
+              Cancel
+            </Button>
+            <Button loading={busy} onClick={() => void createPromo()}>
+              Create
+            </Button>
           </div>
         </div>
       </Dialog>

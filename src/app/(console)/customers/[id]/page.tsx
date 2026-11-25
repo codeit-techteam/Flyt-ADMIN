@@ -24,8 +24,13 @@ import {
   ticketStatusLabel,
   ticketStatusTone,
 } from "@/lib/status";
-import { getCustomer, listIncidents, listRides, listTickets } from "@/services/data";
+import {
+  getCustomerDetailBundle,
+  listTickets,
+  setCustomerStatus,
+} from "@/services/data";
 import type { Customer, Ride, SosIncident, SupportTicket } from "@/types";
+import { Dialog } from "@/components/ui/dialog";
 import {
   ArrowLeft,
   ArrowRight,
@@ -51,30 +56,51 @@ export default function CustomerDetailPage() {
   const [rides, setRides] = useState<Ride[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [incidents, setIncidents] = useState<SosIncident[]>([]);
+  const [statusReason, setStatusReason] = useState("");
+  const [statusAction, setStatusAction] = useState<"SUSPENDED" | "ACTIVE" | null>(null);
+  const [statusBusy, setStatusBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    Promise.all([getCustomer(params.id), listRides(), listTickets(), listIncidents()]).then(
-      ([c, allRides, allTickets, allIncidents]) => {
-        if (cancelled) return;
-        setCustomer(c);
-        const customerRides = allRides.filter((r) => r.customerId === params.id);
-        const rideIds = new Set(customerRides.map((r) => r.id));
-        setRides(customerRides);
-        setTickets(allTickets.filter((t) => t.requesterId === params.id));
-        setIncidents(
-          allIncidents.filter(
-            (i) => rideIds.has(i.rideId) || i.reporterName === c?.name,
-          ),
-        );
+    Promise.all([
+      getCustomerDetailBundle(params.id),
+      listTickets().catch(() => [] as SupportTicket[]),
+    ]).then(([bundle, allTickets]) => {
+      if (cancelled) return;
+      setCustomer(bundle.customer);
+      setRides(bundle.rides);
+      setIncidents(
+        (bundle.sosIncidents as Array<{ id: string; rideId?: string | null; createdAt?: string; status?: string }>).map(
+          (s) =>
+            ({
+              id: s.id,
+              rideId: s.rideId ?? "",
+              reporter: "customer",
+              reporterName: bundle.customer?.name ?? "Customer",
+              pilotName: "—",
+              severity: "high",
+              status: "open",
+              city: "Hyderabad",
+              zoneId: "gachibowli",
+              summary: `Incident ${s.id}`,
+              openedAt: s.createdAt ?? new Date().toISOString(),
+              updatedAt: s.createdAt ?? new Date().toISOString(),
+            }) as SosIncident,
+        ),
+      );
+      setTickets(allTickets.filter((t) => t.requesterId === params.id));
+      setLoading(false);
+    }).catch((error) => {
+      if (!cancelled) {
+        push(error instanceof Error ? error.message : "Failed to load customer", "error");
         setLoading(false);
-      },
-    );
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [params.id]);
+  }, [params.id, push]);
 
   const stats = useMemo(() => {
     if (!customer) return null;
@@ -131,7 +157,7 @@ export default function CustomerDetailPage() {
     return (
       <EmptyState
         title="Customer not found"
-        description="This rider account is not in the demo dataset."
+        description="No customer record matched this ID in the backend."
         actionLabel="Back to customers"
         onAction={() => router.push("/customers")}
       />
@@ -192,6 +218,15 @@ export default function CustomerDetailPage() {
             <Mail className="h-3.5 w-3.5" />
             Email
           </Button>
+          {customer.status === "active" ? (
+            <Button size="sm" variant="outline" onClick={() => setStatusAction("SUSPENDED")}>
+              Suspend
+            </Button>
+          ) : customer.status === "suspended" ? (
+            <Button size="sm" variant="secondary" onClick={() => setStatusAction("ACTIVE")}>
+              Reactivate
+            </Button>
+          ) : null}
           <Link href={`/live-operations?zone=${customer.zoneId}`}>
             <Button size="sm" variant="secondary">
               <MapPinned className="h-3.5 w-3.5" />
@@ -475,6 +510,91 @@ export default function CustomerDetailPage() {
           </CardBody>
         </Card>
       </div>
+
+      <Dialog
+        open={statusAction != null}
+        onClose={() => {
+          if (statusBusy) return;
+          setStatusAction(null);
+          setStatusReason("");
+        }}
+        title={statusAction === "SUSPENDED" ? "Suspend customer?" : "Reactivate customer?"}
+        description={
+          statusAction === "SUSPENDED"
+            ? `Suspend ${customer.name}? They will be blocked from booking until reactivated. Reason is required and audited.`
+            : `Reactivate ${customer.name}? Account status will return to ACTIVE.`
+        }
+      >
+        {statusAction === "SUSPENDED" ? (
+          <label className="block text-sm">
+            <span className="mb-1 block font-medium text-ink">Reason</span>
+            <textarea
+              className="min-h-[88px] w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm"
+              value={statusReason}
+              onChange={(e) => setStatusReason(e.target.value)}
+              placeholder="Why is this account being suspended?"
+            />
+          </label>
+        ) : null}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={statusBusy}
+            onClick={() => {
+              setStatusAction(null);
+              setStatusReason("");
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={statusBusy}
+            onClick={async () => {
+              if (!statusAction) return;
+              if (statusAction === "SUSPENDED" && statusReason.trim().length < 3) {
+                push("Enter a suspension reason (min 3 characters).", "error");
+                return;
+              }
+              setStatusBusy(true);
+              try {
+                await setCustomerStatus(
+                  customer.id,
+                  statusAction,
+                  statusReason.trim() || undefined,
+                );
+                setCustomer((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        status: statusAction === "SUSPENDED" ? "suspended" : "active",
+                      }
+                    : prev,
+                );
+                push(
+                  statusAction === "SUSPENDED"
+                    ? "Customer suspended."
+                    : "Customer reactivated.",
+                  "success",
+                );
+                setStatusAction(null);
+                setStatusReason("");
+              } catch (error) {
+                push(error instanceof Error ? error.message : "Status update failed", "error");
+              } finally {
+                setStatusBusy(false);
+              }
+            }}
+          >
+            {statusBusy
+              ? "Saving…"
+              : statusAction === "SUSPENDED"
+                ? "Confirm suspend"
+                : "Confirm reactivate"}
+          </Button>
+        </div>
+      </Dialog>
     </div>
   );
 }

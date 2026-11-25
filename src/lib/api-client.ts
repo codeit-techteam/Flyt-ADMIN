@@ -52,6 +52,48 @@ function unwrap<T>(payload: unknown, status: number): T {
   return payload as T;
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function tryRefreshAccessToken(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    const refreshToken = getStoredRefreshToken();
+    if (!refreshToken || !apiConfig.baseUrl) return false;
+
+    try {
+      const url = `${apiConfig.baseUrl.replace(/\/$/, "")}/auth/refresh`;
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!response.ok) {
+        clearTokens();
+        return false;
+      }
+      const payload = (await response.json()) as Envelope<{
+        accessToken: string;
+        refreshToken: string;
+      }>;
+      const data = unwrap<{ accessToken: string; refreshToken: string }>(payload, response.status);
+      if (!data?.accessToken) {
+        clearTokens();
+        return false;
+      }
+      storeTokens(data.accessToken, data.refreshToken);
+      return true;
+    } catch {
+      clearTokens();
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -59,6 +101,8 @@ export async function apiRequest<T>(
     body?: unknown;
     skipAuth?: boolean;
     signal?: AbortSignal;
+    /** When false, 401 will not attempt refresh (used by refresh itself). */
+    allowRefresh?: boolean;
   } = {},
 ): Promise<T> {
   if (!apiConfig.baseUrl) {
@@ -101,9 +145,20 @@ export async function apiRequest<T>(
     }
   }
 
+  if (
+    response.status === 401 &&
+    !options.skipAuth &&
+    options.allowRefresh !== false &&
+    getStoredRefreshToken()
+  ) {
+    const refreshed = await tryRefreshAccessToken();
+    if (refreshed) {
+      return apiRequest<T>(path, { ...options, allowRefresh: false });
+    }
+  }
+
   if (!response.ok) {
     const env = data as Envelope<unknown>;
-    // Drop stale tokens so AppShell can force a fresh admin login.
     if (response.status === 401 && !options.skipAuth) {
       clearTokens();
     }

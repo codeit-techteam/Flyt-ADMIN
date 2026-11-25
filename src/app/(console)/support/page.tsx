@@ -117,7 +117,7 @@ export default function SupportTicketsPage() {
     <div className="space-y-5">
       <PageHeader
         title="Support Tickets"
-        description="Customer care and Pilot ops queue for Hyderabad. Demo ledger — not live tickets."
+        description="Customer care queue — live when API is connected. Category/priority are defaults until the ticket schema expands."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button
@@ -158,14 +158,18 @@ export default function SupportTicketsPage() {
         />
         <Kpi
           label="Avg resolution time"
-          value={stats ? "1h 14m" : "—"}
+          value={
+            stats?.avgResolutionMinutes != null
+              ? `${Math.floor(stats.avgResolutionMinutes / 60)}h ${stats.avgResolutionMinutes % 60}m`
+              : "—"
+          }
           hint="Last 7 days"
           icon={Clock3}
           tone="info"
         />
         <Kpi
           label="Customer CSAT"
-          value={stats ? `${stats.csat.toFixed(2)} / 5.0` : "—"}
+          value={stats?.csat != null ? `${stats.csat.toFixed(2)} / 5.0` : "—"}
           hint="Post-resolution surveys"
           icon={Star}
           tone="warning"

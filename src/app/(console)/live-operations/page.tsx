@@ -41,7 +41,9 @@ function LiveOperationsInner() {
     initialZone === ALL_ZONES_ID || isZoneId(initialZone) ? initialZone : ALL_ZONES_ID,
   );
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<LiveOperationsSnapshot | null>(null);
+  const [socketStatus, setSocketStatus] = useState<string>("disconnected");
 
   const syncUrl = useCallback(
     (zone: ZoneSelection) => {
@@ -52,19 +54,55 @@ function LiveOperationsInner() {
     [router],
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    getLiveOperations(selection).then((data) => {
-      if (!cancelled) {
-        setSnapshot(data);
-        setLoading(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+  const refresh = useCallback(async (opts?: { soft?: boolean }) => {
+    if (!opts?.soft) setLoading(true);
+    setError(null);
+    try {
+      const data = await getLiveOperations(selection);
+      setSnapshot(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load live operations");
+    } finally {
+      setLoading(false);
+    }
   }, [selection]);
+
+  useEffect(() => {
+    void refresh();
+    const poll = window.setInterval(() => void refresh({ soft: true }), 15_000);
+    return () => window.clearInterval(poll);
+  }, [refresh]);
+
+  useEffect(() => {
+    let unsubStatus: (() => void) | undefined;
+    let unsubEvents: (() => void) | undefined;
+    void import("@/lib/admin-socket").then(
+      ({
+        ADMIN_SOCKET_EVENTS,
+        connectAdminSocket,
+        onAdminSocketStatus,
+        subscribeAdminEvents,
+      }) => {
+        connectAdminSocket();
+        unsubStatus = onAdminSocketStatus(setSocketStatus);
+        unsubEvents = subscribeAdminEvents(
+          [
+            ADMIN_SOCKET_EVENTS.rideUpdate,
+            ADMIN_SOCKET_EVENTS.pilotLocation,
+            ADMIN_SOCKET_EVENTS.sosAlert,
+            ADMIN_SOCKET_EVENTS.sosUpdate,
+          ],
+          () => {
+            void refresh({ soft: true });
+          },
+        );
+      },
+    );
+    return () => {
+      unsubStatus?.();
+      unsubEvents?.();
+    };
+  }, [refresh]);
 
   const onZoneChange = (id: ZoneSelection) => {
     setSelection(id);
@@ -83,25 +121,56 @@ function LiveOperationsInner() {
     <div className="space-y-6">
       <PageHeader
         title="Live Operations"
-        description={`${zoneLabel} · active trips and open SOS on Google Maps when configured.`}
+        description={`${zoneLabel} · active trips, fleet GPS, and open SOS from FLYT Backend.`}
         actions={
-          isAdminMapsConfigured() ? (
-            <Badge tone="success">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={socketStatus === "connected" ? "success" : "warning"}>
               <span className="inline-flex items-center gap-1">
-                <MapPinned className="h-3 w-3" />
-                Maps live
+                <Radio className="h-3 w-3" />
+                Socket {socketStatus}
               </span>
             </Badge>
-          ) : (
-            <Badge tone="warning">
-              <span className="inline-flex items-center gap-1">
-                <FlaskConical className="h-3 w-3" />
-                DEMO DATA
-              </span>
-            </Badge>
-          )
+            {isAdminMapsConfigured() ? (
+              <Badge tone="success">
+                <span className="inline-flex items-center gap-1">
+                  <MapPinned className="h-3 w-3" />
+                  Maps live
+                </span>
+              </Badge>
+            ) : (
+              <Badge tone="warning">
+                <span className="inline-flex items-center gap-1">
+                  <FlaskConical className="h-3 w-3" />
+                  Maps key missing
+                </span>
+              </Badge>
+            )}
+            {snapshot?.isLive === false ? (
+              <Badge tone="warning">
+                <span className="inline-flex items-center gap-1">
+                  <FlaskConical className="h-3 w-3" />
+                  DEMO DATA
+                </span>
+              </Badge>
+            ) : null}
+          </div>
         }
       />
+
+      {error ? (
+        <Card>
+          <CardBody className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-danger">{error}</p>
+            <button
+              type="button"
+              className="rounded-lg bg-flyt-purple px-3 py-1.5 text-xs font-semibold text-white"
+              onClick={() => void refresh()}
+            >
+              Retry
+            </button>
+          </CardBody>
+        </Card>
+      ) : null}
 
       <Card>
         <CardBody className="space-y-3">
@@ -152,10 +221,19 @@ function LiveOperationsInner() {
           <Card>
             <CardHeader
               title="Operations map"
-              description="Active rides (zone-anchored) and open SOS pins. Live GPS streaming uses Socket.IO when connected."
+              description={
+                snapshot.isLive
+                  ? "Pickup, destination, fresh Pilot GPS, and SOS pins from backend. Stale GPS is hidden."
+                  : "Demo pins only — enable live mode and backend for real coordinates."
+              }
             />
             <CardBody>
               <OperationsMap snapshot={snapshot} />
+              {snapshot.counts.stalePilotLocations ? (
+                <p className="mt-2 text-xs text-warning">
+                  {snapshot.counts.stalePilotLocations} Pilot location(s) stale — not shown as live.
+                </p>
+              ) : null}
             </CardBody>
           </Card>
 
@@ -259,18 +337,24 @@ function LiveOperationsInner() {
               <CardHeader
                 title={`Active rides (${snapshot.activeRides.length})`}
                 description={
-                  selection === ALL_ZONES_ID
-                    ? "All Hyderabad zones · demo snapshot"
-                    : `${zoneLabel} · demo snapshot`
+                  snapshot.isLive
+                    ? selection === ALL_ZONES_ID
+                      ? "Live from FLYT Backend · refreshes every 15s + sockets"
+                      : `${zoneLabel} · live feed`
+                    : "Demo snapshot"
                 }
               />
               <CardBody className="space-y-3">
                 {snapshot.activeRides.length === 0 ? (
                   <EmptyState
-                    title="No active rides in this zone"
-                    description="Try another corridor or switch back to all Hyderabad zones."
-                    actionLabel="All zones"
-                    onAction={() => onZoneChange(ALL_ZONES_ID)}
+                    title="No active rides"
+                    description={
+                      snapshot.isLive
+                        ? "No searching / assigned / in-progress rides right now."
+                        : "Try another corridor or switch back to all Hyderabad zones."
+                    }
+                    actionLabel="Refresh"
+                    onAction={() => void refresh()}
                   />
                 ) : (
                   snapshot.activeRides.map((ride) => {
@@ -284,7 +368,7 @@ function LiveOperationsInner() {
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-mono text-xs font-semibold text-flyt-purple">
-                              {ride.id}
+                              {ride.rideNumber ?? ride.id}
                             </p>
                             {zone ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-flyt-purple-soft/60 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-flyt-purple">

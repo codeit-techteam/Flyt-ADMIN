@@ -55,6 +55,12 @@ const typeMeta: Record<
     iconClass: "bg-warning text-white",
     chipClass: "bg-warning-soft text-warning",
   },
+  sos: {
+    label: "SOS",
+    icon: ShieldAlert,
+    iconClass: "bg-danger text-white",
+    chipClass: "bg-danger-soft text-danger",
+  },
 };
 
 const CATEGORY_SHORTCUTS = [

@@ -2,6 +2,7 @@
 
 import { PageHeader } from "@/components/layout/page-header";
 import { DetailField, DetailGrid } from "@/components/pilots/detail-field";
+import { LocationGoogleMap } from "@/components/maps/LocationGoogleMap";
 import {
   LocationProjectionMap,
   type MapPinPoint,
@@ -12,6 +13,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
+import { isAdminMapsConfigured } from "@/config/maps";
 import { formatDateTime, formatPhone, formatRelative } from "@/lib/format";
 import type { BadgeTone } from "@/lib/status";
 import {
@@ -119,6 +121,29 @@ export default function SosIncidentDetailPage() {
     const timer = setInterval(() => void load(), 12_000);
     return () => clearInterval(timer);
   }, [load]);
+
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    void import("@/lib/admin-socket").then(
+      ({ ADMIN_SOCKET_EVENTS, connectAdminSocket, subscribeAdminEvents }) => {
+        connectAdminSocket();
+        unsub = subscribeAdminEvents(
+          [
+            ADMIN_SOCKET_EVENTS.sosAlert,
+            ADMIN_SOCKET_EVENTS.sosUpdate,
+            ADMIN_SOCKET_EVENTS.sosLocation,
+            ADMIN_SOCKET_EVENTS.sosResponder,
+          ],
+          (payload) => {
+            const data = payload as { incidentId?: string; id?: string } | null;
+            const id = data?.incidentId ?? data?.id;
+            if (!id || id === params.id) void load();
+          },
+        );
+      },
+    );
+    return () => unsub?.();
+  }, [load, params.id]);
 
   const runAction = async (key: string, action: () => Promise<unknown>, successMsg: string) => {
     setBusy(key);
@@ -348,22 +373,47 @@ export default function SosIncidentDetailPage() {
                 />
                 <DetailField label="Triggered" value={formatDateTime(incident.createdAt)} />
               </DetailGrid>
-              <LocationProjectionMap
-                pins={mapPins}
-                trail={trail}
-                footer={
-                  mapPins[0] ? (
-                    <>
-                      <p className="truncate text-sm font-semibold text-ink">
-                        {incident.locationStale ? "Last known position" : "Live / recent position"}
-                      </p>
-                      <p className="font-mono text-[11px] text-muted">
-                        {mapPins[0].latitude.toFixed(5)}, {mapPins[0].longitude.toFixed(5)}
-                      </p>
-                    </>
-                  ) : undefined
-                }
-              />
+              {isAdminMapsConfigured() && mapPins.length > 0 ? (
+                <div className="space-y-2">
+                  <LocationGoogleMap
+                    pins={mapPins.map((p) => ({
+                      latitude: p.latitude,
+                      longitude: p.longitude,
+                      label: p.label,
+                    }))}
+                    trail={trail}
+                    height={280}
+                  />
+                  {incident.locationStale ? (
+                    <p className="text-xs text-warning">
+                      GPS stale — last known position shown; treat as not live.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted">
+                      Live / recent position · updates via socket + 12s poll
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <LocationProjectionMap
+                  pins={mapPins}
+                  trail={trail}
+                  footer={
+                    mapPins[0] ? (
+                      <>
+                        <p className="truncate text-sm font-semibold text-ink">
+                          {incident.locationStale
+                            ? "Last known position"
+                            : "Live / recent position"}
+                        </p>
+                        <p className="font-mono text-[11px] text-muted">
+                          {mapPins[0].latitude.toFixed(5)}, {mapPins[0].longitude.toFixed(5)}
+                        </p>
+                      </>
+                    ) : undefined
+                  }
+                />
+              )}
               {incident.locationShareUrl ? (
                 <a
                   href={incident.locationShareUrl}

@@ -1,4 +1,5 @@
 export type RideStatus =
+  | "scheduled"
   | "requested"
   | "searching"
   | "assigned"
@@ -6,6 +7,8 @@ export type RideStatus =
   | "in_progress"
   | "completed"
   | "cancelled";
+
+export type RideType = "immediate" | "scheduled";
 
 export type PaymentStatus = "pending" | "paid" | "failed" | "refunded";
 
@@ -30,17 +33,30 @@ export type VehicleCategory = "bike" | "auto" | "mini" | "sedan" | "suv";
 export type RideMode = "standard" | "she" | "silver";
 
 export type Ride = {
+  /** Backend ride UUID — use for detail routes and API calls. */
   id: string;
+  /** Human-readable ride number when available. */
+  rideNumber?: string;
   customerName: string;
   customerId: string;
+  customerPhone?: string | null;
   pilotName: string | null;
   pilotId: string | null;
+  pilotPhone?: string | null;
   pickup: string;
   destination: string;
+  pickupLat?: number | null;
+  pickupLng?: number | null;
+  dropLat?: number | null;
+  dropLng?: number | null;
   status: RideStatus;
   vehicleCategory: VehicleCategory;
   /** Rider experience / dispatch mode — not a vehicle category. */
   mode: RideMode;
+  /** IMMEDIATE (default) or SCHEDULED future booking. */
+  rideType: RideType;
+  /** ISO scheduled pickup when rideType is scheduled. */
+  scheduledPickupAt: string | null;
   /** Pickup operational zone; null when outside Hyderabad service area. */
   zoneId: ZoneId | null;
   fareInr: number;
@@ -48,6 +64,13 @@ export type Ride = {
   requestedAt: string;
   completedAt: string | null;
   city: string;
+  /** Live pilot GPS when fresh; null/stale when unavailable. */
+  pilotLocation?: {
+    latitude: number | null;
+    longitude: number | null;
+    recordedAt: string | null;
+    stale: boolean;
+  } | null;
 };
 
 export type Customer = {
@@ -89,12 +112,17 @@ export type PilotDocumentStatus =
 export type PilotOnboardingCategoryId = "bike" | "auto" | "cab" | "sedan" | "suv";
 
 export type PilotDocumentRecord = {
+  /** Backend document UUID when live. */
+  id?: string;
   type: PilotDocumentTypeId;
   status: PilotDocumentStatus;
   fileName?: string;
   uploadedAt?: string;
   expiryDate?: string;
   rejectionReason?: string;
+  /** Relative `/uploads/...` or absolute URL for authorized preview. */
+  viewPath?: string | null;
+  hasFile?: boolean;
 };
 
 export type PilotDrivingLicence = {
@@ -631,16 +659,35 @@ export type SafetyPilotLocationResult = {
 };
 
 /** Live ops snapshot for a Hyderabad zone selection (city-wide or single zone). */
+export type LivePilotPin = {
+  id: string;
+  name: string;
+  availability: "online" | "busy" | "offline";
+  latitude: number | null;
+  longitude: number | null;
+  recordedAt: string | null;
+  stale: boolean;
+  vehicleCategory?: string | null;
+  plateNumber?: string | null;
+  activeRideId?: string | null;
+};
+
 export type LiveOperationsSnapshot = {
   zoneId: ZoneId | "all";
   activeRides: Ride[];
   openSos: SosIncident[];
+  pilots?: LivePilotPin[];
+  generatedAt?: string;
+  isLive?: boolean;
   counts: {
     activeRides: number;
     searching: number;
     inProgress: number;
     openSos: number;
     criticalSos: number;
+    onlinePilots?: number;
+    busyPilots?: number;
+    stalePilotLocations?: number;
   };
   /** Per-zone rollup used by the zone strip on Live Operations. */
   byZone: Array<{
@@ -731,14 +778,35 @@ export type AuditLog = {
 export type DashboardKpis = {
   ridesToday: number;
   activeRides: number;
+  searchingRides?: number;
+  scheduledRides?: number;
   completedRides: number;
   cancelledRides: number;
+  completedRidesToday?: number;
+  cancelledRidesToday?: number;
   onlinePilots: number;
+  offlinePilots?: number;
+  busyPilots?: number;
+  totalPilots?: number;
+  approvedPilots?: number;
+  totalCustomers?: number;
+  activeCustomers?: number;
   registeredCustomers: number;
   grossBookingValueInr: number;
+  flytCommission?: number;
+  pilotEarnings?: number;
+  pendingPayments?: number;
   pilotPayoutsPendingInr: number;
   openSos: number;
   pendingPilotVerifications: number;
+};
+
+export type DashboardCharts = {
+  rideVolume: Array<{ day: string; total: number; completed: number; cancelled: number }>;
+  demandByHour: Array<{ hour: number; rides: number }>;
+  revenueTrends: Array<{ day: string; gross: number; commission: number }>;
+  registrations: Array<{ day: string; customers: number; pilots: number }>;
+  modeDistribution: Array<{ mode: string; count: number }>;
 };
 
 export type RideTimelineEvent = {

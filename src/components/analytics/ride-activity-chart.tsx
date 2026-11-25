@@ -202,14 +202,18 @@ export function RideActivityChart({
                 stroke: "#3D1E63",
                 strokeWidth: 2,
               }}
-              dot={(props) => (
-                <PeakDot
-                  cx={props.cx}
-                  cy={props.cy}
-                  payload={props.payload as HourlyRidePoint | undefined}
-                  peakHour={peakKey}
-                />
-              )}
+              dot={(props) => {
+                const point = props.payload as HourlyRidePoint | undefined;
+                return (
+                  <PeakDot
+                    key={point?.hour ?? `dot-${props.index}`}
+                    cx={props.cx}
+                    cy={props.cy}
+                    payload={point}
+                    peakHour={peakKey}
+                  />
+                );
+              }}
             />
           </AreaChart>
         </ResponsiveContainer>

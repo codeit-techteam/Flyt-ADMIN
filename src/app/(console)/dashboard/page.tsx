@@ -225,13 +225,15 @@ export default function DashboardPage() {
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-ink">Today at a glance</h2>
-          <p className="text-xs text-muted">Demonstration metrics</p>
+          <p className="text-xs text-muted">
+            {data.isDemo ? "Demo metrics" : "Live backend aggregations"}
+          </p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <KpiCard
-            label="Rides today"
+            label="Rides in range"
             value={String(kpis.ridesToday)}
-            hint="+12% vs yesterday"
+            hint={`${kpis.completedRidesToday ?? kpis.completedRides} completed · ${kpis.cancelledRidesToday ?? kpis.cancelledRides} cancelled`}
             icon={Activity}
             href="/rides"
             size="lg"
@@ -239,7 +241,7 @@ export default function DashboardPage() {
           <KpiCard
             label="Active rides"
             value={String(kpis.activeRides)}
-            hint="In progress now"
+            hint={`${kpis.searchingRides ?? 0} searching · ${kpis.scheduledRides ?? 0} scheduled`}
             icon={Car}
             href="/live-operations"
             tone="info"
@@ -248,7 +250,7 @@ export default function DashboardPage() {
           <KpiCard
             label="Online Pilots"
             value={String(kpis.onlinePilots)}
-            hint="Available to match"
+            hint={`${kpis.offlinePilots ?? 0} offline · ${kpis.busyPilots ?? 0} busy`}
             icon={UserCheck}
             href="/pilots"
             tone="success"
@@ -257,10 +259,42 @@ export default function DashboardPage() {
           <KpiCard
             label="Gross booking value"
             value={formatInr(kpis.grossBookingValueInr)}
-            hint="Today · INR"
+            hint={`Commission ${formatInr(kpis.flytCommission ?? 0)} · Pilot ${formatInr(kpis.pilotEarnings ?? 0)}`}
             icon={IndianRupee}
-            href="/analytics"
+            href="/payments"
             size="lg"
+          />
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <KpiCard
+            label="Customers"
+            value={String(kpis.totalCustomers ?? kpis.registeredCustomers)}
+            hint={`${kpis.activeCustomers ?? kpis.registeredCustomers} active`}
+            icon={Users}
+            href="/customers"
+          />
+          <KpiCard
+            label="Approved Pilots"
+            value={String(kpis.approvedPilots ?? kpis.onlinePilots)}
+            hint={`${kpis.pendingPilotVerifications} pending verification`}
+            icon={UserCheck}
+            href="/pilots"
+          />
+          <KpiCard
+            label="Pending payments"
+            value={String(kpis.pendingPayments ?? 0)}
+            hint={`Payouts ${formatInr(kpis.pilotPayoutsPendingInr)}`}
+            icon={Wallet}
+            href="/payments"
+            tone="warning"
+          />
+          <KpiCard
+            label="Active SOS"
+            value={String(kpis.openSos)}
+            hint="Open safety incidents"
+            icon={ShieldAlert}
+            href="/safety"
+            tone="danger"
           />
         </div>
       </section>

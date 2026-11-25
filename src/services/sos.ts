@@ -850,3 +850,69 @@ export async function rejectSosCompensation(
   demoCompensation = [...demoCompensation];
   return { ...row };
 }
+
+/** Non-SOS safety incident reports filed from Customer / Pilot apps. */
+export type SafetyIncidentReportRow = {
+  id: string;
+  reportNumber?: string;
+  referenceId?: string;
+  category: string;
+  description: string;
+  tripId?: string | null;
+  rideId?: string | null;
+  status: string;
+  preferredContactMethod?: string;
+  createdAt: string;
+  occurredAt?: string | null;
+};
+
+export async function listSafetyIncidentReports(filters?: {
+  status?: string;
+}): Promise<{ items: SafetyIncidentReportRow[]; mode: DataMode; isDemo: boolean }> {
+  if (isLiveSosApi()) {
+    const qs = new URLSearchParams();
+    if (filters?.status) qs.set("status", filters.status.toUpperCase());
+    const q = qs.toString();
+    const items = await apiRequest<SafetyIncidentReportRow[]>(
+      `/admin/sos/reports${q ? `?${q}` : ""}`,
+    );
+    return withMode({ items: items ?? [] });
+  }
+  await delay();
+  return withMode({
+    items: [
+      {
+        id: "demo-report-1",
+        reportNumber: "RPTDEMO0001",
+        referenceId: "RPTDEMO0001",
+        category: "threat",
+        description: "DEMO DATA — sample threat report. Not a live intake.",
+        status: "submitted",
+        preferredContactMethod: "phone",
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  });
+}
+
+export async function updateSafetyIncidentReportStatus(
+  reportId: string,
+  status: string,
+  adminNotes?: string,
+): Promise<SafetyIncidentReportRow> {
+  if (isLiveSosApi()) {
+    return apiRequest<SafetyIncidentReportRow>(`/admin/sos/reports/${reportId}/status`, {
+      method: "POST",
+      body: { status: status.toUpperCase(), adminNotes },
+    });
+  }
+  await delay();
+  return {
+    id: reportId,
+    reportNumber: "RPTDEMO0001",
+    category: "threat",
+    description: "DEMO DATA",
+    status: status.toLowerCase(),
+    createdAt: new Date().toISOString(),
+  };
+}

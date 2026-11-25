@@ -78,7 +78,8 @@ export default function RideDetailPage() {
   const progress = useMemo(() => {
     if (!ride) return { step: 0, total: 5, label: "" };
     const steps: Array<{ status: string[]; label: string }> = [
-      { status: ["requested", "searching"], label: "Requested" },
+      { status: ["scheduled"], label: "Scheduled" },
+      { status: ["requested", "searching"], label: "Dispatching" },
       { status: ["assigned"], label: "Assigned" },
       { status: ["arrived"], label: "Arrived" },
       { status: ["in_progress"], label: "In progress" },
@@ -336,7 +337,17 @@ export default function RideDetailPage() {
                 }
               />
               <DetailField label="City" value={ride.city} />
+              <DetailField
+                label="Type"
+                value={ride.rideType === "scheduled" ? "Scheduled" : "Immediate"}
+              />
               <DetailField label="Requested" value={formatDateTime(ride.requestedAt)} />
+              <DetailField
+                label="Scheduled pickup"
+                value={
+                  ride.scheduledPickupAt ? formatDateTime(ride.scheduledPickupAt) : "—"
+                }
+              />
               <DetailField
                 label="Completed"
                 value={ride.completedAt ? formatDateTime(ride.completedAt) : "—"}

@@ -1,0 +1,103 @@
+/**
+ * Admin Socket.IO client — reconnects with JWT, joins admin rooms via handshake.
+ * Falls back gracefully when socket URL / token is missing.
+ */
+
+import { apiConfig } from "@/config/api";
+import { getStoredAccessToken } from "@/lib/api-client";
+import { io, type Socket } from "socket.io-client";
+
+export type AdminSocketStatus = "disconnected" | "connecting" | "connected" | "error";
+
+type Handler = (payload: unknown) => void;
+
+let socket: Socket | null = null;
+let status: AdminSocketStatus = "disconnected";
+const statusListeners = new Set<(s: AdminSocketStatus) => void>();
+
+function setStatus(next: AdminSocketStatus) {
+  status = next;
+  statusListeners.forEach((fn) => fn(next));
+}
+
+export function getAdminSocketStatus(): AdminSocketStatus {
+  return status;
+}
+
+export function onAdminSocketStatus(listener: (s: AdminSocketStatus) => void): () => void {
+  statusListeners.add(listener);
+  listener(status);
+  return () => statusListeners.delete(listener);
+}
+
+export function getAdminSocket(): Socket | null {
+  return socket;
+}
+
+export function connectAdminSocket(): Socket | null {
+  if (typeof window === "undefined") return null;
+  const token = getStoredAccessToken();
+  const url = apiConfig.socketUrl;
+  if (!token || !url) {
+    setStatus("disconnected");
+    return null;
+  }
+
+  if (socket?.connected) return socket;
+
+  if (socket) {
+    socket.auth = { token };
+    socket.connect();
+    return socket;
+  }
+
+  setStatus("connecting");
+  socket = io(url, {
+    transports: ["websocket", "polling"],
+    auth: { token },
+    autoConnect: true,
+    reconnection: true,
+    reconnectionAttempts: 20,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 10_000,
+  });
+
+  socket.on("connect", () => setStatus("connected"));
+  socket.on("disconnect", () => setStatus("disconnected"));
+  socket.on("connect_error", () => setStatus("error"));
+
+  return socket;
+}
+
+export function disconnectAdminSocket() {
+  if (!socket) return;
+  socket.removeAllListeners();
+  socket.disconnect();
+  socket = null;
+  setStatus("disconnected");
+}
+
+/** Subscribe to one or more admin events; returns unsubscribe. */
+export function subscribeAdminEvents(
+  events: string | string[],
+  handler: Handler,
+): () => void {
+  const s = connectAdminSocket();
+  const list = Array.isArray(events) ? events : [events];
+  if (!s) return () => undefined;
+
+  for (const event of list) s.on(event, handler);
+  return () => {
+    for (const event of list) s.off(event, handler);
+  };
+}
+
+export const ADMIN_SOCKET_EVENTS = {
+  rideUpdate: "admin:ride:update",
+  pilotLocation: "admin:pilot:location",
+  dispatchUpdate: "admin:dispatch:update",
+  sosAlert: "admin:sos:alert",
+  sosUpdate: "admin:sos:update",
+  sosLocation: "admin:sos:location",
+  sosResponder: "admin:sos:responder",
+} as const;

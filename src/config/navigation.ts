@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   Bell,
+  CalendarClock,
   Car,
   FileText,
   Headset,
@@ -50,6 +51,7 @@ const SAFETY_OPS_PREFIXES = [
   "/safety/assistance-history",
   "/safety/responders",
   "/safety/compensation",
+  "/safety/reports",
 ] as const;
 
 /** True for SOS queue + incident detail — false for Safety Operations pages. */
@@ -86,6 +88,7 @@ export const navGroups: NavGroup[] = [
     label: "Operations",
     items: [
       { label: "Rides", href: "/rides", icon: Activity },
+      { label: "Scheduled Rides", href: "/scheduled-rides", icon: CalendarClock },
       { label: "Customers", href: "/customers", icon: Users },
       { label: "Pilots", href: "/pilots", icon: ShieldCheck },
       { label: "Vehicles", href: "/vehicles", icon: Car },
@@ -111,6 +114,7 @@ export const navGroups: NavGroup[] = [
       },
       { label: "SOS Responders", href: "/safety/responders", icon: Siren },
       { label: "SOS Compensation", href: "/safety/compensation", icon: BadgeIndianRupee },
+      { label: "Incident Reports", href: "/safety/reports", icon: FileText },
     ],
   },
   {
@@ -150,6 +154,9 @@ export function getNavLabel(pathname: string): string {
   }
   if (pathname.startsWith("/live-operations")) {
     return "Live Operations";
+  }
+  if (pathname.startsWith("/scheduled-rides")) {
+    return "Scheduled Rides";
   }
   if (pathname.startsWith("/heatmap/configuration")) {
     return "HeatMap Configuration";

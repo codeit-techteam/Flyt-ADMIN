@@ -21,7 +21,7 @@ import type {
 const delay = (ms = 180) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Live calls need backend URL, demo off, and a stored admin JWT. */
-function useLiveApi(): boolean {
+function isLiveApiEnabled(): boolean {
   return env.hasBackend && !env.demoMode && Boolean(getStoredAccessToken());
 }
 
@@ -445,13 +445,13 @@ export const SAFETY_ASSISTANCE_STATUS_LABEL: Record<SafetyAssistanceStatus, stri
 
 export function withMode<T>(data: T): T & { mode: DataMode; isDemo: boolean } {
   const mode = getDataMode();
-  return { ...data, mode, isDemo: !useLiveApi() };
+  return { ...data, mode, isDemo: !isLiveApiEnabled() };
 }
 
 export async function getSafetyAssistanceStats(): Promise<
   SafetyAssistanceStats & { mode: DataMode; isDemo: boolean }
 > {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     const stats = await apiRequest<SafetyAssistanceStats>("/admin/safety-assistance/stats");
     return withMode(stats);
   }
@@ -481,7 +481,7 @@ export async function listSafetyAssistanceSessions(filters?: {
   status?: SafetyAssistanceStatus;
   limit?: number;
 }): Promise<{ sessions: SafetyAssistanceSession[]; mode: DataMode; isDemo: boolean }> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     const qs = new URLSearchParams();
     if (filters?.status) qs.set("status", filters.status);
     if (filters?.limit) qs.set("limit", String(filters.limit));
@@ -507,7 +507,7 @@ export async function listActiveAssistanceSessions(): Promise<{
   mode: DataMode;
   isDemo: boolean;
 }> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     // Single list call — filter active statuses client-side (avoids N parallel GETs).
     const sessions = await apiRequest<SafetyAssistanceSession[]>(
       "/admin/safety-assistance?limit=100",
@@ -527,7 +527,7 @@ export async function listAssistanceHistory(limit = 50): Promise<{
   mode: DataMode;
   isDemo: boolean;
 }> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     const sessions = await apiRequest<SafetyAssistanceSession[]>(
       `/admin/safety-assistance?limit=${limit}`,
     );
@@ -544,7 +544,7 @@ export async function listAssistanceHistory(limit = 50): Promise<{
 export async function getSafetyAssistanceSession(
   sessionId: string,
 ): Promise<SafetyAssistanceSession | null> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     try {
       return await apiRequest<SafetyAssistanceSession>(`/admin/safety-assistance/${sessionId}`);
     } catch (err) {
@@ -559,7 +559,7 @@ export async function getSafetyAssistanceSession(
 export async function acceptAssistanceSession(
   sessionId: string,
 ): Promise<SafetyAssistanceSession> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyAssistanceSession>(`/admin/safety-assistance/${sessionId}/assign`, {
       method: "POST",
       body: {},
@@ -597,7 +597,7 @@ export async function reassignAssistanceSession(
   sessionId: string,
   operatorId: string,
 ): Promise<SafetyAssistanceSession> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyAssistanceSession>(`/admin/safety-assistance/${sessionId}/reassign`, {
       method: "POST",
       body: { operatorId },
@@ -623,7 +623,7 @@ export async function escalateAssistanceSession(
   sessionId: string,
   notes?: string,
 ): Promise<SafetyAssistanceSession> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyAssistanceSession>(`/admin/safety-assistance/${sessionId}/escalate`, {
       method: "POST",
       body: { notes },
@@ -641,7 +641,7 @@ export async function addAssistanceNote(
   sessionId: string,
   note: string,
 ): Promise<{ ok: true }> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     await apiRequest(`/admin/safety-assistance/${sessionId}/notes`, {
       method: "POST",
       body: { note },
@@ -659,7 +659,7 @@ export async function endAssistanceSession(
   sessionId: string,
   reason?: SafetyAssistanceClosedReason,
 ): Promise<SafetyAssistanceSession> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyAssistanceSession>(`/admin/safety-assistance/${sessionId}/end`, {
       method: "POST",
       body: reason ? { reason } : {},
@@ -676,7 +676,7 @@ export async function endAssistanceSession(
 }
 
 export async function retryAssistanceCall(sessionId: string): Promise<SafetyAssistanceSession> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyAssistanceSession>(
       `/admin/safety-assistance/${sessionId}/retry-call`,
       { method: "POST", body: {} },
@@ -705,7 +705,7 @@ export async function retryAssistanceCall(sessionId: string): Promise<SafetyAssi
 export async function getAssistancePilotLocation(
   sessionId: string,
 ): Promise<SafetyPilotLocationResult> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyPilotLocationResult>(
       `/admin/safety-assistance/${sessionId}/pilot-location`,
     );
@@ -739,7 +739,7 @@ export async function listSafetyOperators(): Promise<{
   mode: DataMode;
   isDemo: boolean;
 }> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     const operators = await apiRequest<SafetyOperator[]>("/admin/safety-operators");
     return withMode({ operators });
   }
@@ -754,7 +754,7 @@ export async function createSafetyOperator(input: {
   avatarUrl?: string;
   isAvailable?: boolean;
 }): Promise<SafetyOperator> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyOperator>("/admin/safety-operators", {
       method: "POST",
       body: input,
@@ -779,7 +779,7 @@ export async function updateSafetyOperator(
   operatorId: string,
   patch: { isAvailable?: boolean; displayName?: string; phone?: string },
 ): Promise<SafetyOperator> {
-  if (useLiveApi()) {
+  if (isLiveApiEnabled()) {
     return apiRequest<SafetyOperator>(`/admin/safety-operators/${operatorId}`, {
       method: "PATCH",
       body: patch,
