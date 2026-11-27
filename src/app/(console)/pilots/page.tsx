@@ -6,13 +6,18 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { findCityForLatLng } from "@/config/cities";
 import { formatPhone } from "@/lib/format";
+import {
+  ADMIN_SOCKET_EVENTS,
+  subscribeAdminEvents,
+} from "@/lib/admin-socket";
 import { verificationLabel, verificationTone } from "@/lib/status";
 import { listPilots } from "@/services/data";
 import type { Pilot } from "@/types";
 import { ChevronRight, Users } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 function PilotsContent() {
   const router = useRouter();
@@ -21,16 +26,77 @@ function PilotsContent() {
   const [verification, setVerification] = useState(searchParams.get("verification") ?? "all");
   const [rows, setRows] = useState<Pilot[]>([]);
 
-  useEffect(() => {
-    listPilots({ q, verification }).then(setRows);
+  const refresh = useCallback(() => {
+    void listPilots({ q, verification }).then(setRows);
   }, [q, verification]);
+
+  useEffect(() => {
+    refresh();
+    const poll = window.setInterval(refresh, 15_000);
+    return () => window.clearInterval(poll);
+  }, [refresh]);
+
+  useEffect(() => {
+    return subscribeAdminEvents(ADMIN_SOCKET_EVENTS.pilotLocation, (raw) => {
+      const payload = (raw ?? {}) as {
+        pilotId?: string;
+        availability?: string;
+        status?: string;
+        city?: string | null;
+        latitude?: number | null;
+        longitude?: number | null;
+      };
+      const pilotId = payload.pilotId;
+      if (!pilotId) return;
+
+      const availabilityRaw = (payload.availability ?? payload.status ?? "").toUpperCase();
+      let nextStatus: Pilot["status"] | null = null;
+      if (availabilityRaw === "BUSY" || availabilityRaw === "ON_TRIP") nextStatus = "busy";
+      else if (availabilityRaw === "ONLINE") nextStatus = "online";
+      else if (availabilityRaw === "OFFLINE") nextStatus = "offline";
+
+      const cityFromGps =
+        payload.latitude != null && payload.longitude != null
+          ? findCityForLatLng(Number(payload.latitude), Number(payload.longitude))?.name
+          : null;
+      const nextCity = payload.city?.trim() || cityFromGps || null;
+
+      setRows((prev) =>
+        prev.map((row) => {
+          if (row.id !== pilotId) return row;
+          return {
+            ...row,
+            status: nextStatus ?? row.status,
+            city:
+              nextCity && nextCity !== "Unknown location"
+                ? nextCity
+                : row.city,
+          };
+        }),
+      );
+
+      // Soft full refresh so newly-online / offline rows stay accurate with filters.
+      if (availabilityRaw === "ONLINE" || availabilityRaw === "OFFLINE") {
+        refresh();
+      }
+    });
+  }, [refresh]);
 
   const columns: Column<Pilot>[] = [
     {
       key: "id",
-      header: "ID",
+      header: "Pilot ID",
       render: (p) => (
-        <span className="font-mono text-xs font-semibold text-flyt-purple">{p.id}</span>
+        <div>
+          <span className="font-mono text-xs font-semibold text-flyt-purple">
+            {p.pilotNumber ?? p.id.slice(0, 8)}
+          </span>
+          {p.pilotNumber ? (
+            <p className="mt-0.5 truncate font-mono text-[10px] text-muted" title={p.id}>
+              {p.id.slice(0, 8)}…
+            </p>
+          ) : null}
+        </div>
       ),
     },
     {

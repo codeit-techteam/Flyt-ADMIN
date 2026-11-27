@@ -9,6 +9,7 @@ export function KpiCard({
   hint,
   icon: Icon,
   href,
+  onClick,
   tone = "default",
   size = "md",
 }: {
@@ -17,6 +18,7 @@ export function KpiCard({
   hint?: string;
   icon: LucideIcon;
   href?: string;
+  onClick?: () => void;
   tone?: "default" | "danger" | "warning" | "success" | "info";
   size?: "md" | "lg";
 }) {
@@ -48,11 +50,13 @@ export function KpiCard({
     },
   }[tone];
 
+  const interactive = Boolean(href || onClick);
+
   const content = (
     <div
       className={cn(
         "group relative flex h-full min-h-[7.25rem] flex-col overflow-hidden rounded-2xl border p-4 shadow-[var(--shadow-card)] transition duration-200",
-        href && "cursor-pointer hover:-translate-y-0.5 hover:shadow-[var(--shadow-overlay)]",
+        interactive && "cursor-pointer hover:-translate-y-0.5 hover:shadow-[var(--shadow-overlay)]",
         toneStyles.card,
         size === "lg" && "min-h-[8rem] p-5",
       )}
@@ -82,7 +86,7 @@ export function KpiCard({
           <span className={cn("rounded-xl p-2.5 transition group-hover:scale-105", toneStyles.icon)}>
             <Icon className={cn(size === "lg" ? "h-5 w-5" : "h-4 w-4")} />
           </span>
-          {href ? (
+          {interactive ? (
             <ArrowUpRight className="h-3.5 w-3.5 text-muted opacity-40 transition group-hover:opacity-100" />
           ) : (
             <span className="h-3.5 w-3.5" aria-hidden />
@@ -97,6 +101,18 @@ export function KpiCard({
       <Link href={href} className="block h-full min-w-0" aria-label={`${label}: ${value}`}>
         {content}
       </Link>
+    );
+  }
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className="block h-full min-w-0 w-full text-left"
+        aria-label={`${label}: ${value}`}
+        onClick={onClick}
+      >
+        {content}
+      </button>
     );
   }
   return content;

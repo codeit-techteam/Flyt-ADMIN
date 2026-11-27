@@ -76,7 +76,7 @@ const OPS_SHORTCUTS = [
   { label: "Live Assistance", href: "/safety/live-assistance", icon: Headset },
 ] as const;
 
-const EXAMPLE_QUERIES = ["Ananya", "TS09", "RD-9F2A1C", "Hyderabad"] as const;
+const EXAMPLE_QUERIES = ["TS09", "SOS", "Kolkata", "Gachibowli"] as const;
 
 function useIsMac() {
   const [isMac, setIsMac] = useState(false);

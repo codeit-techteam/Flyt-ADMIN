@@ -21,39 +21,49 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { rideCategoryLabel } from "@/config/ride-categories";
+import { Button } from "@/components/ui/button";
 import { ALL_ZONES_ID, getZoneLabel, isZoneId } from "@/config/zones";
-import { DATE_PRESET_LABELS, resolveDateRange } from "@/lib/date-range";
-import { getZoneAnalyticsBundle } from "@/services/zone-analytics";
-import type { DateRangePreset, ZoneAnalyticsBundle, ZoneId } from "@/types";
-import { FlaskConical } from "lucide-react";
+import { ALL_DATE_PRESETS, DATE_PRESET_LABELS, resolveDateRange } from "@/lib/date-range";
+import { useOpsCity } from "@/lib/ops-city-context";
+import {
+  analyticsSummaryToCsv,
+  downloadCsv,
+  getZoneAnalyticsBundle,
+  zoneReportToCsv,
+} from "@/services/zone-analytics";
+import type { DateRangePreset, ZoneAnalyticsBundle } from "@/types";
+import { Download, FlaskConical } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 
 function AnalyticsPageInner() {
   const router = useRouter();
+  const { cityId, label: cityLabel } = useOpsCity();
   const searchParams = useSearchParams();
-  const initialZone = (searchParams.get("zone") as ZoneSelection | null) ?? ALL_ZONES_ID;
+  const initialZoneParam = searchParams.get("zone") ?? ALL_ZONES_ID;
   const initialPreset = (searchParams.get("period") as DateRangePreset | null) ?? "today";
 
-  const [selection, setSelection] = useState<ZoneSelection>(
-    initialZone === ALL_ZONES_ID || isZoneId(initialZone) ? initialZone : ALL_ZONES_ID,
-  );
+  // Live ServiceZone UUIDs are valid selections; demo uses kebab ZoneId.
+  const [selection, setSelection] = useState<ZoneSelection | string>(() => {
+    if (initialZoneParam === ALL_ZONES_ID || isZoneId(initialZoneParam)) return initialZoneParam;
+    if (initialZoneParam.length > 8) return initialZoneParam;
+    return ALL_ZONES_ID;
+  });
   const [preset, setPreset] = useState<DateRangePreset>(
-    ["today", "yesterday", "last_7_days", "last_30_days", "custom"].includes(initialPreset)
-      ? initialPreset
-      : "today",
+    ALL_DATE_PRESETS.includes(initialPreset) ? initialPreset : "today",
   );
   const [customFrom, setCustomFrom] = useState(() => resolveDateRange("custom").from);
   const [customTo, setCustomTo] = useState(() => resolveDateRange("custom").to);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<ZoneAnalyticsBundle | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
   const period = resolveDateRange(preset, { from: customFrom, to: customTo });
   const peakHour = usePeakHour(bundle?.analytics.activity ?? []);
 
   const syncUrl = useCallback(
-    (zone: ZoneSelection, nextPreset: DateRangePreset) => {
+    (zone: ZoneSelection | string, nextPreset: DateRangePreset) => {
       const params = new URLSearchParams();
       params.set("zone", zone);
       params.set("period", nextPreset);
@@ -68,6 +78,7 @@ function AnalyticsPageInner() {
     setError(null);
     getZoneAnalyticsBundle({
       zoneId: selection,
+      opsCityId: cityId,
       preset,
       from: customFrom,
       to: customTo,
@@ -75,21 +86,26 @@ function AnalyticsPageInner() {
       .then((data) => {
         if (!cancelled) {
           setBundle(data);
+          setUpdatedAt(new Date());
           setLoading(false);
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
-          setError("Failed to load zone analytics. Please try again.");
+          const message =
+            err instanceof Error && err.message
+              ? err.message
+              : "Failed to load zone analytics. Please try again.";
+          setError(message);
           setLoading(false);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [selection, preset, customFrom, customTo]);
+  }, [selection, preset, customFrom, customTo, cityId]);
 
-  const onZoneChange = (id: ZoneSelection) => {
+  const onZoneChange = (id: ZoneSelection | string) => {
     setSelection(id);
     syncUrl(id, preset);
   };
@@ -103,14 +119,60 @@ function AnalyticsPageInner() {
     <div className="space-y-6">
       <PageHeader
         title="Analytics & Reports"
-        description={`${getZoneLabel(selection)} · ${DATE_PRESET_LABELS[preset]} · Hyderabad zone operations`}
+        description={`${
+          bundle && !bundle.isDemo
+            ? bundle.analytics.zoneName
+            : getZoneLabel(selection as ZoneSelection)
+        } · ${DATE_PRESET_LABELS[preset]} · ${cityLabel}`}
         actions={
-          <Badge tone="warning">
-            <span className="inline-flex items-center gap-1">
-              <FlaskConical className="h-3 w-3" />
-              DEMO DATA
-            </span>
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            {bundle && !bundle.isDemo ? (
+              <Badge tone="success">Live backend</Badge>
+            ) : null}
+            {bundle?.isDemo ? (
+              <Badge tone="warning">
+                <span className="inline-flex items-center gap-1">
+                  <FlaskConical className="h-3 w-3" />
+                  DEMO DATA
+                </span>
+              </Badge>
+            ) : null}
+            {updatedAt ? (
+              <span className="text-[11px] text-muted">
+                Updated {updatedAt.toLocaleTimeString()}
+              </span>
+            ) : null}
+            {bundle ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  downloadCsv(
+                    `flyt-analytics-summary-${period.from}_${period.to}.csv`,
+                    analyticsSummaryToCsv(bundle),
+                  )
+                }
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export summary
+              </Button>
+            ) : null}
+            {bundle ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  downloadCsv(
+                    `flyt-zone-report-${period.from}_${period.to}.csv`,
+                    zoneReportToCsv(bundle.report),
+                  )
+                }
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export zones
+              </Button>
+            ) : null}
+          </div>
         }
       />
 
@@ -120,7 +182,20 @@ function AnalyticsPageInner() {
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
               City / zone
             </p>
-            <ZoneSelector value={selection} onChange={onZoneChange} includeAll />
+            <ZoneSelector
+              value={selection}
+              onChange={onZoneChange}
+              includeAll
+              zones={
+                bundle && !bundle.isDemo
+                  ? bundle.zones.map((z) => ({
+                      id: String(z.id),
+                      name: z.name,
+                      shortLabel: z.shortLabel,
+                    }))
+                  : undefined
+              }
+            />
           </div>
           <div>
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted">
@@ -204,9 +279,10 @@ function AnalyticsPageInner() {
             rows={
               selection === ALL_ZONES_ID
                 ? bundle.report
-                : bundle.report.filter((r) => r.id === (selection as ZoneId))
+                : bundle.report.filter((r) => String(r.id) === String(selection))
             }
             periodLabel={DATE_PRESET_LABELS[preset]}
+            isDemo={bundle.isDemo}
           />
 
           <div className="grid gap-4 lg:grid-cols-2">

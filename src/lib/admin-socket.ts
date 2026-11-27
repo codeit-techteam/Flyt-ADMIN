@@ -65,8 +65,15 @@ export function connectAdminSocket(): Socket | null {
   socket.on("connect", () => setStatus("connected"));
   socket.on("disconnect", () => setStatus("disconnected"));
   socket.on("connect_error", () => setStatus("error"));
+  // After reconnect, listeners that registered soft-refresh will re-sync via
+  // their own handlers; expose status so Live Ops can also re-fetch.
 
   return socket;
+}
+
+/** True only when the socket has an active connected transport. */
+export function isAdminSocketConnected(): boolean {
+  return Boolean(socket?.connected) && status === "connected";
 }
 
 export function disconnectAdminSocket() {
@@ -100,4 +107,62 @@ export const ADMIN_SOCKET_EVENTS = {
   sosUpdate: "admin:sos:update",
   sosLocation: "admin:sos:location",
   sosResponder: "admin:sos:responder",
+  safetyRequest: "admin:safety:request",
+  safetySession: "admin:safety:session",
+  safetyCall: "admin:safety:call",
+  safetyPilot: "admin:safety:pilot",
+  safetyRide: "admin:safety:ride",
+  safetyOperator: "admin:safety:operator",
+  safetyReportCreated: "admin:safety-report:created",
+  safetyReportUpdated: "admin:safety-report:updated",
+  pricingSurgeUpdated: "admin:pricing:surge:updated",
+  pricingSurgeConfigChanged: "admin:pricing:surge:configuration:changed",
+  pricingSurgeDisabled: "pricing:surge:disabled",
+  heatmapUpdate: "admin:heatmap:update",
+  heatmapStale: "heatmap:stale",
+  heatmapConfigUpdate: "admin:heatmap:configuration:update",
 } as const;
+
+/** Join admin heatmap rooms; re-emit on every connect/reconnect. */
+export function subscribeAdminHeatmap(
+  cityId: string,
+  categoryId?: string | null,
+): () => void {
+  const s = connectAdminSocket();
+  if (!s) return () => undefined;
+
+  const emitSubscribe = () => {
+    s.emit("admin:heatmap:subscribe", { cityId, categoryId: categoryId ?? undefined });
+  };
+
+  emitSubscribe();
+  s.on("connect", emitSubscribe);
+
+  return () => {
+    s.off("connect", emitSubscribe);
+    s.emit("heatmap:unsubscribe", { cityId, categoryId: categoryId ?? undefined });
+  };
+}
+
+/** Join admin surge pricing rooms; re-emit on every connect/reconnect. */
+export function subscribeAdminSurge(
+  cityId: string,
+  categoryId?: string | null,
+): () => void {
+  const s = connectAdminSocket();
+  if (!s) return () => undefined;
+
+  const emitSubscribe = () => {
+    s.emit("admin:pricing:surge:subscribe", {
+      cityId,
+      categoryId: categoryId ?? undefined,
+    });
+  };
+
+  emitSubscribe();
+  s.on("connect", emitSubscribe);
+
+  return () => {
+    s.off("connect", emitSubscribe);
+  };
+}

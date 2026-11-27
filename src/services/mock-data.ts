@@ -379,6 +379,10 @@ export const demoCustomers: Customer[] = [
   },
 ];
 
+for (const c of demoCustomers) {
+  c.customerNumber ??= c.id.replace(/^CU-/, "CUS");
+}
+
 function withOnboarding(
   pilot: Omit<Pilot, "onboarding" | "documentsMissing"> & {
     onboarding: Pilot["onboarding"];
@@ -386,6 +390,10 @@ function withOnboarding(
 ): Pilot {
   return {
     ...pilot,
+    pilotNumber: pilot.pilotNumber ?? pilot.id.replace(/^PL-/, "PLT"),
+    vehicleNumber:
+      pilot.vehicleNumber ??
+      (pilot.vehicleId ? pilot.vehicleId.replace(/^VH-/, "VEH") : null),
     documentsMissing: missingDocLabels(pilot.onboarding),
   };
 }
@@ -909,6 +917,11 @@ export const demoVehicles: Vehicle[] = [
     city: "Bengaluru",
   },
 ];
+
+for (const v of demoVehicles) {
+  v.vehicleNumber ??= v.id.replace(/^VH-/, "VEH");
+  v.pilotNumber ??= v.pilotId ? v.pilotId.replace(/^PL-/, "PLT") : null;
+}
 
 export const demoTransactions: Transaction[] = [
   {

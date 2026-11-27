@@ -12,6 +12,10 @@ export type SessionUser = {
   name: string;
   email: string;
   role: string;
+  roles?: string[];
+  permissions?: string[];
+  adminId?: string;
+  allowedCityIds?: string[] | null;
 };
 
 const SESSION_KEY = "flyt-admin-session";
@@ -91,7 +95,16 @@ export async function loginAdmin(
       const data = await apiRequest<{
         accessToken: string;
         refreshToken: string;
-        user: { id: string; email: string };
+        user: {
+          id: string;
+          email: string;
+          name?: string;
+          adminId?: string;
+          role?: string;
+          roles?: string[];
+          permissions?: string[];
+          allowedCityIds?: string[] | null;
+        };
       }>("/auth/admin/login", {
         method: "POST",
         skipAuth: true,
@@ -100,9 +113,13 @@ export async function loginAdmin(
 
       storeTokens(data.accessToken, data.refreshToken);
       const user: SessionUser = {
-        name: "FLYT Admin",
+        name: data.user.name || "FLYT Admin",
         email: data.user.email,
-        role: "super_admin",
+        role: data.user.role || data.user.roles?.[0] || "viewer",
+        roles: data.user.roles,
+        permissions: data.user.permissions,
+        adminId: data.user.adminId,
+        allowedCityIds: data.user.allowedCityIds ?? null,
       };
       setSession(user);
       return { ok: true, user };

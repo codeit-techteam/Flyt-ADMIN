@@ -9,47 +9,70 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { rideModeLabel } from "@/config/ride-modes";
+import {
+  ADMIN_SOCKET_EVENTS,
+  connectAdminSocket,
+  subscribeAdminEvents,
+} from "@/lib/admin-socket";
 import { cn } from "@/lib/cn";
 import { formatDateTime, formatInr } from "@/lib/format";
 import { rideStatusLabel, rideTone } from "@/lib/status";
 import { listScheduledRides } from "@/services/data";
 import type { Ride } from "@/types";
-import { RefreshCw } from "lucide-react";
+import { MapPinned, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+function pilotCell(ride: Ride) {
+  if (ride.pilotName) {
+    return <span className="text-sm font-medium text-ink">{ride.pilotName}</span>;
+  }
+  if (ride.status === "searching" || ride.status === "requested" || ride.status === "scheduled") {
+    return <span className="text-sm font-medium text-flyt-purple">Dispatching…</span>;
+  }
+  return <span className="text-sm font-medium text-warning">Unassigned</span>;
+}
+
 type Attention =
+  | "all"
   | "upcoming"
   | "today"
   | "unassigned"
   | "late"
   | "dispatching"
-  | "failed";
+  | "failed"
+  | "cancelled";
 
 const ATTENTION_TABS: Array<{ id: Attention; label: string }> = [
+  { id: "all", label: "All" },
   { id: "upcoming", label: "Upcoming" },
   { id: "today", label: "Today" },
   { id: "unassigned", label: "Unassigned" },
   { id: "late", label: "Late" },
   { id: "dispatching", label: "Dispatching" },
   { id: "failed", label: "Failed" },
+  { id: "cancelled", label: "Cancelled" },
 ];
 
+const EMPTY_COUNTS = {
+  all: 0,
+  upcoming: 0,
+  today: 0,
+  unassigned: 0,
+  late: 0,
+  dispatching: 0,
+  failed: 0,
+  cancelled: 0,
+};
+
 export default function ScheduledRidesPage() {
-  const [attention, setAttention] = useState<Attention>("upcoming");
+  const [attention, setAttention] = useState<Attention>("all");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rides, setRides] = useState<Ride[]>([]);
   const [total, setTotal] = useState(0);
-  const [counts, setCounts] = useState({
-    upcoming: 0,
-    today: 0,
-    unassigned: 0,
-    late: 0,
-    dispatching: 0,
-    failed: 0,
-  });
+  const [counts, setCounts] = useState(EMPTY_COUNTS);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,7 +81,7 @@ export default function ScheduledRidesPage() {
       const data = await listScheduledRides({ attention, q: q.trim() || undefined });
       setRides(data.rides);
       setTotal(data.total);
-      setCounts(data.attentionCounts);
+      setCounts({ ...EMPTY_COUNTS, ...data.attentionCounts });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load scheduled rides");
     } finally {
@@ -70,12 +93,27 @@ export default function ScheduledRidesPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    connectAdminSocket();
+    const refresh = () => {
+      void load();
+    };
+    const unsub = subscribeAdminEvents(
+      [ADMIN_SOCKET_EVENTS.rideUpdate, ADMIN_SOCKET_EVENTS.dispatchUpdate],
+      refresh,
+    );
+    return unsub;
+  }, [load]);
+
   const columns: Column<Ride>[] = [
     {
       key: "id",
       header: "Ride",
       render: (r) => (
-        <Link href={`/rides/${r.id}`} className="font-mono text-xs font-semibold text-flyt-purple hover:underline">
+        <Link
+          href={`/rides/${r.id}`}
+          className="font-mono text-xs font-semibold text-flyt-purple hover:underline"
+        >
           {r.rideNumber ?? r.id}
         </Link>
       ),
@@ -109,8 +147,7 @@ export default function ScheduledRidesPage() {
     {
       key: "pilot",
       header: "Pilot",
-      render: (r) =>
-        r.pilotName ?? <span className="text-sm font-medium text-warning">Unassigned</span>,
+      render: (r) => pilotCell(r),
     },
     {
       key: "fare",
@@ -120,7 +157,28 @@ export default function ScheduledRidesPage() {
     {
       key: "status",
       header: "Status",
-      render: (r) => <Badge tone={rideTone(r.status)}>{rideStatusLabel[r.status]}</Badge>,
+      render: (r) => (
+        <div className="flex flex-col gap-0.5">
+          <Badge tone={rideTone(r.status)}>{rideStatusLabel[r.status]}</Badge>
+          {r.backendStatus ? (
+            <span className="font-mono text-[10px] uppercase text-muted">{r.backendStatus}</span>
+          ) : null}
+        </div>
+      ),
+    },
+    {
+      key: "map",
+      header: "",
+      render: (r) => (
+        <Link
+          href={`/rides/${r.id}`}
+          className="inline-flex items-center gap-1 text-xs font-semibold text-flyt-purple hover:underline"
+          title="Open ride map tracking"
+        >
+          <MapPinned className="h-3.5 w-3.5" />
+          Track
+        </Link>
+      ),
     },
   ];
 
@@ -128,7 +186,7 @@ export default function ScheduledRidesPage() {
     <div className="space-y-6">
       <PageHeader
         title="Scheduled Rides"
-        description="Upcoming bookings and dispatch attention queues. Dispatch timing is controlled by backend schedule settings — Admin does not force early dispatch from this screen."
+        description="All scheduled bookings plus dispatch attention queues. Open a ride to view live Pilot / customer map tracking."
         actions={
           <Button size="sm" variant="outline" onClick={() => void load()}>
             <RefreshCw className="h-3.5 w-3.5" />
@@ -139,7 +197,7 @@ export default function ScheduledRidesPage() {
 
       <div className="flex flex-wrap gap-2">
         {ATTENTION_TABS.map((tab) => {
-          const count = counts[tab.id];
+          const count = counts[tab.id] ?? 0;
           const active = attention === tab.id;
           return (
             <button
@@ -202,10 +260,10 @@ export default function ScheduledRidesPage() {
       ) : rides.length === 0 ? (
         <EmptyState
           title="No scheduled rides in this queue"
-          description="Try another attention filter or clear the search."
-          actionLabel="Show upcoming"
+          description="Try All, Failed, or Cancelled — Upcoming only shows future pickups that are still active."
+          actionLabel="Show all scheduled"
           onAction={() => {
-            setAttention("upcoming");
+            setAttention("all");
             setQ("");
           }}
         />

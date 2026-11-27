@@ -81,8 +81,8 @@ export default function CustomerDetailPage() {
               pilotName: "—",
               severity: "high",
               status: "open",
-              city: "Hyderabad",
-              zoneId: "gachibowli",
+              city: bundle.customer?.city ?? "Unknown location",
+              zoneId: bundle.customer?.zoneId ?? null,
               summary: `Incident ${s.id}`,
               openedAt: s.createdAt ?? new Date().toISOString(),
               updatedAt: s.createdAt ?? new Date().toISOString(),
@@ -164,8 +164,8 @@ export default function CustomerDetailPage() {
     );
   }
 
-  const zone = getZoneById(customer.zoneId);
-  const zoneName = getZoneLabel(customer.zoneId);
+  const zone = customer.zoneId ? getZoneById(customer.zoneId) : undefined;
+  const zoneName = customer.zoneId ? getZoneLabel(customer.zoneId) : "—";
   const statusTone =
     customer.status === "active"
       ? "success"
@@ -198,7 +198,8 @@ export default function CustomerDetailPage() {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">{customer.name}</h1>
           <p className="mt-1 text-sm text-muted">
-            Rider profile · {customer.id} · joined {formatDate(customer.joinedAt)}
+            Rider profile · {customer.customerNumber ?? customer.id.slice(0, 8)} · joined{" "}
+            {formatDate(customer.joinedAt)}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -248,7 +249,12 @@ export default function CustomerDetailPage() {
           </div>
           <CardBody className="space-y-5">
             <DetailGrid>
-              <DetailField label="Customer ID" value={customer.id} mono />
+              <DetailField
+                label="Customer ID"
+                value={customer.customerNumber ?? customer.id}
+                mono
+              />
+              <DetailField label="Internal UUID" value={customer.id} mono />
               <DetailField label="Status" value={customer.status} />
               <DetailField label="Phone" value={formatPhone(customer.phone)} />
               <DetailField label="Email" value={customer.email} />
@@ -280,7 +286,9 @@ export default function CustomerDetailPage() {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => copy(customer.id, "Customer ID")}
+                onClick={() =>
+                  copy(customer.customerNumber ?? customer.id, "Customer ID")
+                }
               >
                 <Copy className="h-3.5 w-3.5" />
                 Copy ID
@@ -501,7 +509,8 @@ export default function CustomerDetailPage() {
                   </div>
                   <p className="mt-1 text-sm text-ink">{incident.summary}</p>
                   <p className="mt-1 text-xs text-muted">
-                    {getZoneLabel(incident.zoneId)} · Ride {incident.rideId} ·{" "}
+                    {incident.zoneId ? getZoneLabel(incident.zoneId) : incident.city} · Ride{" "}
+                    {incident.rideId} ·{" "}
                     {formatRelative(incident.openedAt)}
                   </p>
                 </Link>

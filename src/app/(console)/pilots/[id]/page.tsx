@@ -42,9 +42,14 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import { findCityForLatLng } from "@/config/cities";
+import {
+  ADMIN_SOCKET_EVENTS,
+  subscribeAdminEvents,
+} from "@/lib/admin-socket";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 export default function PilotDetailPage() {
   const params = useParams<{ id: string }>();
@@ -57,19 +62,22 @@ export default function PilotDetailPage() {
   const [reviewingDocId, setReviewingDocId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const loadBundle = useCallback(async () => {
+    const bundle = await getPilotDetailBundle(params.id);
+    setPilot(bundle.pilot);
+    setRides(bundle.rides);
+    if (bundle.pilot?.vehicleId) {
+      setVehicle(await getVehicle(bundle.pilot.vehicleId));
+    } else {
+      setVehicle(null);
+    }
+  }, [params.id]);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const bundle = await getPilotDetailBundle(params.id);
-        if (cancelled) return;
-        setPilot(bundle.pilot);
-        setRides(bundle.rides);
-        if (bundle.pilot?.vehicleId) {
-          setVehicle(await getVehicle(bundle.pilot.vehicleId));
-        } else {
-          setVehicle(null);
-        }
+        await loadBundle();
       } catch (error) {
         if (!cancelled) {
           push(error instanceof Error ? error.message : "Failed to load Pilot", "error");
@@ -83,7 +91,59 @@ export default function PilotDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [params.id, push, reloadKey]);
+  }, [loadBundle, params.id, push, reloadKey]);
+
+  useEffect(() => {
+    const poll = window.setInterval(() => {
+      void loadBundle().catch(() => undefined);
+    }, 15_000);
+    return () => window.clearInterval(poll);
+  }, [loadBundle]);
+
+  useEffect(() => {
+    return subscribeAdminEvents(ADMIN_SOCKET_EVENTS.pilotLocation, (raw) => {
+      const payload = (raw ?? {}) as {
+        pilotId?: string;
+        availability?: string;
+        status?: string;
+        city?: string | null;
+        latitude?: number | null;
+        longitude?: number | null;
+      };
+      if (!payload.pilotId || payload.pilotId !== params.id) return;
+
+      const availabilityRaw = (payload.availability ?? payload.status ?? "").toUpperCase();
+      let nextStatus: Pilot["status"] | null = null;
+      if (availabilityRaw === "BUSY" || availabilityRaw === "ON_TRIP") nextStatus = "busy";
+      else if (availabilityRaw === "ONLINE") nextStatus = "online";
+      else if (availabilityRaw === "OFFLINE") nextStatus = "offline";
+
+      const cityFromGps =
+        payload.latitude != null && payload.longitude != null
+          ? findCityForLatLng(Number(payload.latitude), Number(payload.longitude))?.name
+          : null;
+      const nextCity = payload.city?.trim() || cityFromGps || null;
+
+      setPilot((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          status: nextStatus ?? prev.status,
+          city:
+            nextCity && nextCity !== "Unknown location"
+              ? nextCity
+              : prev.city,
+          onboarding: {
+            ...prev.onboarding,
+            operatingCity:
+              nextCity && nextCity !== "Unknown location"
+                ? nextCity
+                : prev.onboarding.operatingCity,
+          },
+        };
+      });
+    });
+  }, [params.id]);
 
   if (!pilot) return <p className="text-sm text-muted">Loading Pilot…</p>;
 
@@ -155,7 +215,8 @@ export default function PilotDetailPage() {
         ? [`${vehicle.make} ${vehicle.model}`.trim(), vehicle.plate].filter(Boolean).join(" · ")
         : undefined;
 
-  const pilotIdDisplay = onboarding.applicationReference || pilot.id;
+  const pilotIdDisplay =
+    pilot.pilotNumber || onboarding.applicationReference || pilot.id;
   const partnerSince = onboarding.submittedAt
     ? formatDate(onboarding.submittedAt)
     : formatDate(pilot.joinedAt);
@@ -212,14 +273,27 @@ export default function PilotDetailPage() {
             <div className="flex items-start gap-3 rounded-xl bg-ground px-3 py-2.5">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-flyt-purple" strokeWidth={1.75} />
               <div className="min-w-0">
-                <p className="text-xs text-muted">Application reference</p>
-                <p className="font-mono text-sm font-semibold tracking-wide">{pilotIdDisplay}</p>
+                <p className="text-xs text-muted">Pilot ID</p>
+                <p className="font-mono text-sm font-semibold tracking-wide">
+                  {pilot.pilotNumber ?? pilotIdDisplay}
+                </p>
               </div>
             </div>
+            {onboarding.applicationReference ? (
+              <div className="flex items-start gap-3 rounded-xl bg-ground px-3 py-2.5">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-flyt-purple" strokeWidth={1.75} />
+                <div className="min-w-0">
+                  <p className="text-xs text-muted">Application reference</p>
+                  <p className="font-mono text-sm font-semibold tracking-wide">
+                    {onboarding.applicationReference}
+                  </p>
+                </div>
+              </div>
+            ) : null}
             <div className="flex items-start gap-3 rounded-xl bg-ground px-3 py-2.5">
               <Copy className="mt-0.5 h-4 w-4 shrink-0 text-flyt-purple" strokeWidth={1.75} />
               <div className="min-w-0">
-                <p className="text-xs text-muted">Account ID</p>
+                <p className="text-xs text-muted">Internal UUID</p>
                 <p className="font-mono text-sm font-semibold">{pilot.id}</p>
               </div>
             </div>

@@ -1,32 +1,60 @@
-import { getEnabledRideCategories } from "@/config/ride-categories";
-import { RIDE_MODES } from "@/config/ride-modes";
+import { FLYT_CITIES, FLYT_CITY_IDS, type FlytCityId } from "@/config/cities";
+import { getEnabledRideCategories, type RideCategoryConfig } from "@/config/ride-categories";
+import { RIDE_MODES, type RideModeConfig } from "@/config/ride-modes";
 import { OPERATIONAL_ZONES } from "@/config/zones";
+import type { OperationalZone } from "@/types";
 
-/**
- * Hyderabad is the only configured FLYT launch service area in this Admin demo.
- * Bengaluru, Mumbai, and other cities are intentionally omitted.
- */
-export const HYDERABAD_SERVICE_AREA = {
-  id: "SA-HYD",
-  city: "Hyderabad",
-  state: "Telangana",
-  country: "India",
-  status: "active" as const,
-  launchCity: true,
-  slug: "hyderabad",
-  zones: OPERATIONAL_ZONES,
-  rideCategories: getEnabledRideCategories(),
-  modes: RIDE_MODES,
-  /** Map polygon editing is not available in this frontend demo. */
-  mapEditingSupported: false,
-  /** Zone activate/deactivate requires backend configuration APIs. */
-  zoneActivationSupported: false,
-} as const;
+const SERVICE_AREA_IDS: Record<FlytCityId, string> = {
+  hyderabad: "SA-HYD",
+  kolkata: "SA-KOL",
+};
 
-export type ServiceAreaSummary = typeof HYDERABAD_SERVICE_AREA;
+export type ServiceAreaSummary = {
+  id: string;
+  city: string;
+  state: string;
+  country: string;
+  status: "active";
+  launchCity: boolean;
+  slug: FlytCityId;
+  /** Demo UI reference for Hyderabad; live metrics use `/admin/analytics/zones`. */
+  zones: readonly OperationalZone[];
+  rideCategories: RideCategoryConfig[];
+  modes: RideModeConfig[];
+  mapEditingSupported: false;
+  zoneActivationSupported: false;
+};
+
+function buildServiceArea(cityId: FlytCityId): ServiceAreaSummary {
+  const city = FLYT_CITIES[cityId];
+  return {
+    id: SERVICE_AREA_IDS[cityId],
+    city: city.name,
+    state: city.state,
+    country: "India",
+    status: "active",
+    launchCity: cityId === "hyderabad",
+    slug: cityId,
+    zones: cityId === "hyderabad" ? OPERATIONAL_ZONES : [],
+    rideCategories: getEnabledRideCategories(),
+    modes: RIDE_MODES,
+    mapEditingSupported: false,
+    zoneActivationSupported: false,
+  };
+}
+
+/** Hyderabad launch area — includes demo operational zone fixtures. */
+export const HYDERABAD_SERVICE_AREA = buildServiceArea("hyderabad");
 
 export function getConfiguredServiceAreas(): ServiceAreaSummary[] {
-  return [HYDERABAD_SERVICE_AREA];
+  return FLYT_CITY_IDS.map(buildServiceArea);
+}
+
+export function getServiceAreaBySlug(slug: string): ServiceAreaSummary | null {
+  if (slug in FLYT_CITIES) {
+    return buildServiceArea(slug as FlytCityId);
+  }
+  return null;
 }
 
 export function getHyderabadServiceArea(): ServiceAreaSummary {

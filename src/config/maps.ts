@@ -7,6 +7,8 @@ export const isAdminMapsConfigured = (): boolean => Boolean(adminMapsApiKey);
 /** Default Hyderabad map center. */
 export const HYDERABAD_MAP_CENTER = { lat: 17.385, lng: 78.4867 } as const;
 
+export const KOLKATA_MAP_CENTER = { lat: 22.5726, lng: 88.3639 } as const;
+
 /** Approximate zone centroids for demo / list-backed map pins. */
 export const ZONE_CENTROIDS: Record<string, { lat: number; lng: number }> = {
   "hitec-city": { lat: 17.4483, lng: 78.3915 },

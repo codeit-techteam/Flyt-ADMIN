@@ -34,9 +34,31 @@ export function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
   }, []);
 
   useEffect(() => {
-    getOpenSosCount()
-      .then(setOpenSos)
-      .catch(() => setOpenSos(0));
+    const load = () => {
+      getOpenSosCount()
+        .then(setOpenSos)
+        .catch(() => setOpenSos(0));
+    };
+    load();
+    const poll = setInterval(load, 20_000);
+    let unsub: (() => void) | undefined;
+    void import("@/lib/admin-socket").then(
+      ({ ADMIN_SOCKET_EVENTS, connectAdminSocket, subscribeAdminEvents }) => {
+        connectAdminSocket();
+        unsub = subscribeAdminEvents(
+          [
+            ADMIN_SOCKET_EVENTS.sosAlert,
+            ADMIN_SOCKET_EVENTS.sosUpdate,
+            ADMIN_SOCKET_EVENTS.sosResponder,
+          ],
+          () => load(),
+        );
+      },
+    );
+    return () => {
+      clearInterval(poll);
+      unsub?.();
+    };
   }, [pathname]);
 
   useEffect(() => {

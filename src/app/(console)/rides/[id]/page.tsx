@@ -1,5 +1,6 @@
 "use client";
 
+import { RideTrackingMap } from "@/components/maps/RideTrackingMap";
 import { DetailField, DetailGrid } from "@/components/pilots/detail-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { rideCategoryLabel } from "@/config/ride-categories";
 import { rideModeLabel } from "@/config/ride-modes";
-import { getZoneById, getZoneLabel } from "@/config/zones";
+import { getZoneById, getZoneLabel, isZoneId } from "@/config/zones";
+import {
+  ADMIN_SOCKET_EVENTS,
+  connectAdminSocket,
+  subscribeAdminEvents,
+} from "@/lib/admin-socket";
 import { cn } from "@/lib/cn";
 import { formatDateTime, formatInr, formatRelative } from "@/lib/format";
 import {
@@ -40,9 +46,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-const LIVE_STATUSES = new Set(["searching", "assigned", "arrived", "in_progress"]);
+const LIVE_STATUSES = new Set(["searching", "assigned", "arrived", "in_progress", "scheduled"]);
 
 export default function RideDetailPage() {
   const params = useParams<{ id: string }>();
@@ -52,23 +58,75 @@ export default function RideDetailPage() {
   const [timeline, setTimeline] = useState<RideTimelineEvent[]>([]);
   const [incidents, setIncidents] = useState<SosIncident[]>([]);
   const [loading, setLoading] = useState(true);
+  const [followPilot, setFollowPilot] = useState(true);
+
+  const refreshRide = useCallback(async () => {
+    const [r, t, allIncidents] = await Promise.all([
+      getRide(params.id),
+      getRideTimeline(params.id),
+      listIncidents(),
+    ]);
+    setRide(r);
+    setTimeline(t);
+    setIncidents(allIncidents.filter((i) => i.rideId === params.id));
+  }, [params.id]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    Promise.all([getRide(params.id), getRideTimeline(params.id), listIncidents()]).then(
-      ([r, t, allIncidents]) => {
-        if (cancelled) return;
-        setRide(r);
-        setTimeline(t);
-        setIncidents(allIncidents.filter((i) => i.rideId === params.id));
-        setLoading(false);
-      },
-    );
+    void refreshRide().finally(() => {
+      if (!cancelled) setLoading(false);
+    });
     return () => {
       cancelled = true;
     };
-  }, [params.id]);
+  }, [refreshRide]);
+
+  useEffect(() => {
+    connectAdminSocket();
+    const onRide = () => {
+      void refreshRide();
+    };
+    const onPilotLocation = (raw: unknown) => {
+      const payload = raw as {
+        pilotId?: string;
+        rideId?: string;
+        latitude?: number;
+        longitude?: number;
+        heading?: number | null;
+        speedMps?: number | null;
+        recordedAt?: string | null;
+        stale?: boolean;
+      };
+      setRide((current) => {
+        if (!current) return current;
+        const matchesRide = payload.rideId && payload.rideId === current.id;
+        const matchesPilot = payload.pilotId && payload.pilotId === current.pilotId;
+        if (!matchesRide && !matchesPilot) return current;
+        if (payload.latitude == null || payload.longitude == null) return current;
+        return {
+          ...current,
+          pilotLocation: {
+            latitude: Number(payload.latitude),
+            longitude: Number(payload.longitude),
+            heading: payload.heading ?? null,
+            speedMps: payload.speedMps ?? null,
+            recordedAt: payload.recordedAt ?? new Date().toISOString(),
+            stale: Boolean(payload.stale),
+          },
+        };
+      });
+    };
+    const unsubRide = subscribeAdminEvents(
+      [ADMIN_SOCKET_EVENTS.rideUpdate, ADMIN_SOCKET_EVENTS.dispatchUpdate],
+      onRide,
+    );
+    const unsubLoc = subscribeAdminEvents(ADMIN_SOCKET_EVENTS.pilotLocation, onPilotLocation);
+    return () => {
+      unsubRide();
+      unsubLoc();
+    };
+  }, [refreshRide]);
 
   const zone = useMemo(
     () => (ride?.zoneId ? getZoneById(ride.zoneId) : undefined),
@@ -271,7 +329,7 @@ export default function RideDetailPage() {
         />
         <Snap
           label="Zone"
-          value={zone?.name ?? (ride.zoneId ? getZoneLabel(ride.zoneId) : "Outside HYD")}
+          value={zone?.name ?? (ride.zoneId ? getZoneLabel(ride.zoneId) : "Outside service area")}
           hint={ride.city}
           icon={MapPin}
           tone="brand"
@@ -284,6 +342,38 @@ export default function RideDetailPage() {
           tone={isLive ? "success" : "info"}
         />
       </div>
+
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-gradient-to-r from-flyt-purple-soft/50 via-surface to-surface px-5 py-4">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Live map tracking</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Customer pickup, drop, Pilot GPS, and trail — production ops view
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant={followPilot ? "secondary" : "outline"}
+              onClick={() => setFollowPilot((v) => !v)}
+            >
+              {followPilot ? "Following Pilot" : "Follow Pilot"}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void refreshRide()}>
+              Refresh track
+            </Button>
+            <Link href="/live-operations">
+              <Button size="sm" variant="secondary">
+                <Radio className="h-3.5 w-3.5" />
+                Live ops
+              </Button>
+            </Link>
+          </div>
+        </div>
+        <CardBody className="p-3 sm:p-4">
+          <RideTrackingMap ride={ride} followPilot={followPilot && isLive} height={440} />
+        </CardBody>
+      </Card>
 
       {/* Route + parties */}
       <div className="grid gap-4 lg:grid-cols-3">
@@ -325,14 +415,20 @@ export default function RideDetailPage() {
                 value={
                   ride.zoneId ? (
                     <Link
-                      href={`/service-areas/hyderabad/zones/${ride.zoneId}`}
+                      href={
+                        isZoneId(String(ride.zoneId))
+                          ? `/service-areas/hyderabad/zones/${ride.zoneId}`
+                          : `/analytics?zone=${encodeURIComponent(String(ride.zoneId))}`
+                      }
                       className="text-flyt-purple hover:underline"
                     >
                       {getZoneLabel(ride.zoneId)}
                       {zone?.shortLabel ? ` (${zone.shortLabel})` : ""}
                     </Link>
                   ) : (
-                    "Outside Hyderabad"
+                    ride.city
+                      ? `Outside ${ride.city} service area`
+                      : "Outside service area"
                   )
                 }
               />
@@ -348,6 +444,38 @@ export default function RideDetailPage() {
                   ride.scheduledPickupAt ? formatDateTime(ride.scheduledPickupAt) : "—"
                 }
               />
+              {ride.rideType === "scheduled" ? (
+                <>
+                  <DetailField
+                    label="Dispatch trigger"
+                    value={
+                      ride.scheduledDispatchAt
+                        ? formatDateTime(ride.scheduledDispatchAt)
+                        : "—"
+                    }
+                  />
+                  <DetailField
+                    label="Dispatch started"
+                    value={
+                      ride.dispatchStartedAt
+                        ? formatDateTime(ride.dispatchStartedAt)
+                        : "Not started"
+                    }
+                  />
+                  <DetailField
+                    label="Dispatch attempts"
+                    value={
+                      ride.dispatchAttemptCount != null
+                        ? String(ride.dispatchAttemptCount)
+                        : "—"
+                    }
+                  />
+                  <DetailField
+                    label="Offers created"
+                    value={ride.offerCount != null ? String(ride.offerCount) : "—"}
+                  />
+                </>
+              ) : null}
               <DetailField
                 label="Completed"
                 value={ride.completedAt ? formatDateTime(ride.completedAt) : "—"}
@@ -398,8 +526,16 @@ export default function RideDetailPage() {
             ) : (
               <div className="rounded-2xl border border-dashed border-amber-200 bg-warning-soft/40 px-3.5 py-6 text-center">
                 <UserRound className="mx-auto h-5 w-5 text-warning" />
-                <p className="mt-2 text-sm font-medium text-ink">Searching for Pilot</p>
-                <p className="mt-1 text-xs text-muted">No partner assigned yet in this demo trip.</p>
+                <p className="mt-2 text-sm font-medium text-ink">
+                  {ride.rideType === "scheduled" && !ride.dispatchStartedAt
+                    ? "Awaiting scheduled dispatch"
+                    : "Searching for Pilot"}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {ride.rideType === "scheduled" && !ride.dispatchStartedAt
+                    ? "Matching starts at the configured dispatch lead time before pickup."
+                    : "No Pilot assigned yet — offers and retries appear in the timeline."}
+                </p>
               </div>
             )}
           </CardBody>
@@ -423,6 +559,30 @@ export default function RideDetailPage() {
                 label="Payment"
                 value={paymentStatusLabel[ride.paymentStatus]}
               />
+              {ride.status === "cancelled" ? (
+                <>
+                  <DetailField
+                    label="Cancelled by"
+                    value={ride.cancelledBy ?? "—"}
+                  />
+                  <DetailField
+                    label="Cancelled at"
+                    value={ride.cancelledAt ? formatDateTime(ride.cancelledAt) : "—"}
+                  />
+                  <DetailField
+                    label="Status at cancel"
+                    value={ride.statusAtCancel ?? "—"}
+                  />
+                  <DetailField
+                    label="Cancel reason"
+                    value={
+                      ride.cancelReasonText ||
+                      ride.cancelReasonCode ||
+                      "—"
+                    }
+                  />
+                </>
+              ) : null}
             </DetailGrid>
             <div className="mt-4 flex flex-wrap gap-2">
               <Badge tone={paymentTone(ride.paymentStatus)}>

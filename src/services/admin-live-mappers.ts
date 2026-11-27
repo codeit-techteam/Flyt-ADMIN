@@ -3,6 +3,8 @@
  * Prefer real fields; use safe defaults only where the API does not yet return UI-only data.
  */
 
+import { FLYT_CITIES, findCityForLatLng, type FlytCityId } from "@/config/cities";
+import { isZoneId } from "@/config/zones";
 import { buildPilotOnboarding, missingDocLabels } from "@/services/pilot-onboarding-demo";
 import type {
   Customer,
@@ -18,10 +20,43 @@ import type {
   ZoneId,
 } from "@/types";
 
-const DEFAULT_ZONE: ZoneId = "gachibowli";
+type BackendZoneRef = {
+  id?: string;
+  code?: string | null;
+  name?: string | null;
+  city?: string | null;
+};
+
+function resolveZoneId(zone?: BackendZoneRef | null): ZoneId | string | null {
+  if (!zone) return null;
+  const code = (zone.code ?? "").trim().toLowerCase().replace(/_/g, "-");
+  if (code && isZoneId(code)) return code;
+  const rawId = (zone.id ?? "").trim();
+  if (rawId && isZoneId(rawId.toLowerCase())) return rawId.toLowerCase() as ZoneId;
+  const name = (zone.name ?? "").trim().toLowerCase();
+  if (name) {
+    const slug = name.replace(/\s+/g, "-");
+    if (isZoneId(slug)) return slug;
+  }
+  // Preserve backend ServiceZone UUID so Live Ops zone filters still match.
+  return rawId || null;
+}
+
+function resolveRideCity(
+  row: Pick<BackendRide, "city" | "cityId">,
+  pickupLat: number | null,
+  pickupLng: number | null,
+): string {
+  if (row.city?.trim()) return row.city.trim();
+  const id = row.cityId as FlytCityId | undefined;
+  if (id && FLYT_CITIES[id]) return FLYT_CITIES[id].name;
+  const resolved = findCityForLatLng(pickupLat ?? NaN, pickupLng ?? NaN);
+  return resolved?.name ?? "Unknown location";
+}
 
 type BackendCustomer = {
   id: string;
+  customerNumber?: string | null;
   firstName?: string | null;
   lastName?: string | null;
   email?: string | null;
@@ -38,6 +73,7 @@ type BackendCustomer = {
 
 type BackendPilot = {
   id: string;
+  pilotNumber?: string | null;
   firstName?: string | null;
   lastName?: string | null;
   email?: string | null;
@@ -51,8 +87,15 @@ type BackendPilot = {
   user?: { phone?: string | null; status?: string | null; email?: string | null } | null;
   availability?: { status?: string | null } | null;
   verification?: { status?: string | null } | null;
+  location?: {
+    latitude?: number | string | null;
+    longitude?: number | string | null;
+    recordedAt?: string | Date | null;
+    stale?: boolean | null;
+  } | null;
   vehicles?: Array<{
     id?: string;
+    vehicleNumber?: string | null;
     plateNumber?: string | null;
     category?: { code?: string | null } | null;
   }> | null;
@@ -61,10 +104,18 @@ type BackendPilot = {
 type BackendRide = {
   id: string;
   rideNumber?: string | null;
+  cityId?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zone?: BackendZoneRef | null;
   status?: string;
   mode?: string | null;
   rideType?: string | null;
   scheduledPickupAt?: string | null;
+  scheduledDispatchAt?: string | null;
+  dispatchStartedAt?: string | null;
+  dispatchAttemptCount?: number | null;
+  offers?: unknown[] | null;
   pickupAddress?: string | null;
   dropAddress?: string | null;
   pickupLat?: number | string | null;
@@ -75,6 +126,14 @@ type BackendRide = {
   finalFare?: number | string | null;
   createdAt?: string;
   completedAt?: string | null;
+  cancelledAt?: string | null;
+  cancellation?: {
+    cancelledBy?: string | null;
+    statusAtCancel?: string | null;
+    reasonCode?: string | null;
+    reasonText?: string | null;
+    feeAmount?: number | string | null;
+  } | null;
   customerId?: string;
   pilotId?: string | null;
   customer?: {
@@ -91,10 +150,28 @@ type BackendRide = {
     location?: {
       latitude?: number | null;
       longitude?: number | null;
+      heading?: number | null;
+      speedMps?: number | null;
       recordedAt?: string | null;
       stale?: boolean;
     } | null;
   } | null;
+  /** Detail payload from getRideDetail — preferred over nested pilot.location. */
+  pilotLiveLocation?: {
+    latitude?: number | null;
+    longitude?: number | null;
+    heading?: number | null;
+    speedMps?: number | null;
+    recordedAt?: string | null;
+    stale?: boolean;
+  } | null;
+  tracking?: Array<{
+    latitude?: number | string | null;
+    longitude?: number | string | null;
+    recordedAt?: string | null;
+    heading?: number | null;
+    speedMps?: number | null;
+  }> | null;
   payment?: { status?: string | null } | null;
   serviceCategory?: { code?: string | null } | null;
 };
@@ -112,6 +189,7 @@ type BackendPayment = {
 
 type BackendVehicle = {
   id: string;
+  vehicleNumber?: string | null;
   plateNumber?: string | null;
   make?: string | null;
   model?: string | null;
@@ -122,6 +200,7 @@ type BackendVehicle = {
   category?: { code?: string | null; name?: string | null } | null;
   pilot?: {
     id?: string;
+    pilotNumber?: string | null;
     firstName?: string | null;
     lastName?: string | null;
     city?: string | null;
@@ -159,9 +238,12 @@ function mapRideStatus(status?: string): RideStatus {
     case "PAID":
     case "SETTLED":
       return "completed";
+    case "NO_PILOT_FOUND":
+      // Still an active ops problem for scheduled rides — show as searching so
+      // it is not mistaken for a customer cancellation.
+      return "searching";
     case "CANCELLED":
     case "EXPIRED":
-    case "NO_PILOT_FOUND":
     case "REJECTED":
       return "cancelled";
     default:
@@ -271,11 +353,12 @@ function numOrNull(v: number | string | null | undefined): number | null {
 export function mapBackendCustomer(row: BackendCustomer): Customer {
   return {
     id: row.id,
+    customerNumber: row.customerNumber ?? undefined,
     name: personName(row.firstName, row.lastName, "Customer"),
     email: row.email ?? row.user?.email ?? "",
     phone: row.user?.phone ?? "",
-    city: "Hyderabad",
-    zoneId: DEFAULT_ZONE,
+    city: "Unknown location",
+    zoneId: null,
     status: mapUserStatus(row.user?.status),
     totalRides: Number(row.stats?.totalRides ?? 0),
     totalSpendInr: Number(row.stats?.lifetimeSpending ?? 0),
@@ -287,7 +370,11 @@ export function mapBackendCustomer(row: BackendCustomer): Customer {
 export function mapBackendPilot(row: BackendPilot): Pilot {
   const name = personName(row.firstName, row.lastName, "Pilot");
   const phone = row.user?.phone ?? "";
-  const city = row.city ?? "Hyderabad";
+  const lat = numOrNull(row.location?.latitude);
+  const lng = numOrNull(row.location?.longitude);
+  const cityFromGps =
+    lat != null && lng != null ? findCityForLatLng(lat, lng)?.name : null;
+  const city = row.city?.trim() || cityFromGps || "Unknown location";
   const verification = mapVerification(row.verification?.status);
   const status = mapPilotAvailability(
     row.availability?.status,
@@ -307,6 +394,7 @@ export function mapBackendPilot(row: BackendPilot): Pilot {
   const primaryVehicle = row.vehicles?.[0];
   return {
     id: row.id,
+    pilotNumber: row.pilotNumber ?? undefined,
     name,
     email: row.email ?? row.user?.email ?? "",
     phone,
@@ -314,6 +402,7 @@ export function mapBackendPilot(row: BackendPilot): Pilot {
     status,
     verification,
     vehicleId: primaryVehicle?.id ?? null,
+    vehicleNumber: primaryVehicle?.vehicleNumber ?? null,
     rating: Number(row.ratingAvg ?? row.rating ?? 0),
     totalTrips: Number(row.totalTrips ?? 0),
     documentsMissing: missingDocLabels(onboarding),
@@ -328,7 +417,25 @@ export function mapBackendRide(row: BackendRide): Ride {
     ? personName(row.pilot.firstName, row.pilot.lastName, "Pilot")
     : null;
   const fare = Number(row.finalFare ?? row.estimatedFare ?? 0);
-  const pilotLoc = row.pilot?.location;
+  const pilotLoc = row.pilotLiveLocation ?? row.pilot?.location ?? null;
+  const pickupLat = numOrNull(row.pickupLat);
+  const pickupLng = numOrNull(row.pickupLng);
+  const cityLabel = resolveRideCity(row, pickupLat, pickupLng);
+  const zoneId = resolveZoneId(row.zone);
+  const tracking = (row.tracking ?? [])
+    .map((p) => {
+      const lat = numOrNull(p.latitude);
+      const lng = numOrNull(p.longitude);
+      if (lat == null || lng == null || !p.recordedAt) return null;
+      return {
+        latitude: lat,
+        longitude: lng,
+        recordedAt: p.recordedAt,
+        heading: p.heading != null ? Number(p.heading) : null,
+        speedMps: p.speedMps != null ? Number(p.speedMps) : null,
+      };
+    })
+    .filter((p): p is NonNullable<typeof p> => p != null);
   return {
     id: row.id,
     rideNumber: row.rideNumber ?? undefined,
@@ -340,25 +447,51 @@ export function mapBackendRide(row: BackendRide): Ride {
     pilotPhone: row.pilot?.user?.phone ?? null,
     pickup: row.pickupAddress ?? "Pickup",
     destination: row.dropAddress ?? "Drop",
-    pickupLat: numOrNull(row.pickupLat),
-    pickupLng: numOrNull(row.pickupLng),
+    pickupLat,
+    pickupLng,
     dropLat: numOrNull(row.dropLat),
     dropLng: numOrNull(row.dropLng),
     status: mapRideStatus(row.status),
+    backendStatus: row.status ?? null,
     vehicleCategory: mapVehicleCategory(row.serviceCategory?.code),
     mode: mapMode(row.mode),
     rideType: (row.rideType ?? "").toUpperCase() === "SCHEDULED" ? "scheduled" : "immediate",
     scheduledPickupAt: row.scheduledPickupAt ?? null,
-    zoneId: DEFAULT_ZONE,
+    scheduledDispatchAt: row.scheduledDispatchAt ?? null,
+    dispatchStartedAt: row.dispatchStartedAt ?? null,
+    dispatchAttemptCount:
+      typeof row.dispatchAttemptCount === "number" ? row.dispatchAttemptCount : null,
+    offerCount: Array.isArray(row.offers) ? row.offers.length : null,
+    zoneId,
     fareInr: fare,
     paymentStatus: mapPaymentStatus(row.payment?.status),
     requestedAt: row.createdAt ?? new Date().toISOString(),
     completedAt: row.completedAt ?? null,
-    city: "Hyderabad",
+    cancelledAt: row.cancelledAt ?? null,
+    cancelledBy: row.cancellation?.cancelledBy ?? null,
+    statusAtCancel: row.cancellation?.statusAtCancel ?? null,
+    cancelReasonCode: row.cancellation?.reasonCode ?? null,
+    cancelReasonText: row.cancellation?.reasonText ?? null,
+    city: cityLabel,
+    tracking,
     pilotLocation: pilotLoc
       ? {
-          latitude: pilotLoc.latitude ?? null,
-          longitude: pilotLoc.longitude ?? null,
+          latitude:
+            pilotLoc.latitude != null && Number.isFinite(Number(pilotLoc.latitude))
+              ? Number(pilotLoc.latitude)
+              : null,
+          longitude:
+            pilotLoc.longitude != null && Number.isFinite(Number(pilotLoc.longitude))
+              ? Number(pilotLoc.longitude)
+              : null,
+          heading:
+            (pilotLoc as { heading?: number | null }).heading != null
+              ? Number((pilotLoc as { heading?: number | null }).heading)
+              : null,
+          speedMps:
+            (pilotLoc as { speedMps?: number | null }).speedMps != null
+              ? Number((pilotLoc as { speedMps?: number | null }).speedMps)
+              : null,
           recordedAt: pilotLoc.recordedAt ?? null,
           stale: Boolean(pilotLoc.stale),
         }
@@ -395,6 +528,7 @@ export function mapBackendPayment(row: BackendPayment): Transaction {
 export function mapBackendVehicle(row: BackendVehicle): Vehicle {
   return {
     id: row.id,
+    vehicleNumber: row.vehicleNumber ?? undefined,
     plate: row.plateNumber ?? "—",
     make: row.make ?? "—",
     model: row.model ?? "—",
@@ -402,6 +536,7 @@ export function mapBackendVehicle(row: BackendVehicle): Vehicle {
     category: mapVehicleCategory(row.category?.code),
     color: row.color ?? "—",
     pilotId: row.pilot?.id ?? row.pilotId ?? null,
+    pilotNumber: row.pilot?.pilotNumber ?? null,
     pilotName: row.pilot
       ? personName(row.pilot.firstName, row.pilot.lastName, "Pilot")
       : null,

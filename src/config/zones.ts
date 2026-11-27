@@ -164,7 +164,7 @@ export type ZoneSelectionId = ZoneId | typeof ALL_ZONES_ID;
 
 export const ALL_ZONES_OPTION = {
   id: ALL_ZONES_ID,
-  name: "All Hyderabad Zones",
+  name: "All zones",
   city: "Hyderabad",
   state: "Telangana",
   status: "active" as const,
@@ -175,7 +175,7 @@ export function getZoneById(id: string): OperationalZone | undefined {
   return OPERATIONAL_ZONES.find((z) => z.id === id);
 }
 
-export function getZoneLabel(id: ZoneSelectionId): string {
+export function getZoneLabel(id: ZoneSelectionId | string): string {
   if (id === ALL_ZONES_ID) return ALL_ZONES_OPTION.name;
   return getZoneById(id)?.name ?? id;
 }

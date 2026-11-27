@@ -174,20 +174,132 @@ export type PricingConfigRow = {
   perKmRate: number;
   perMinuteRate: number;
   waitingPerMinute: number;
+  freeWaitingMinutes?: number;
+  bookingFee?: number;
+  nightSurchargePercent?: number;
+  nightStartMinute?: number | null;
+  nightEndMinute?: number | null;
+  airportSurcharge?: number;
+  taxPercent?: number;
   minimumFare: number;
   cancellationFee: number;
   commissionPercent: number;
   isActive: boolean;
+  version?: number;
   currency: string;
+  serviceCategoryId?: string;
+  vehicleCategoryId?: string;
+  cityId?: string | null;
+  zoneId?: string | null;
   serviceCategory?: { id: string; code: string; name: string } | null;
   vehicleCategory?: { id: string; code: string; name: string } | null;
   zone?: { id: string; code: string; name: string } | null;
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+  createdAt?: string;
   updatedAt?: string;
 };
 
-export async function listPricingConfigurations(): Promise<PricingConfigRow[]> {
+export type PricingCatalog = {
+  serviceCategories: Array<{
+    id: string;
+    code: string;
+    name: string;
+    vehicleCategoryId?: string;
+  }>;
+  vehicleCategories: Array<{ id: string; code: string; name: string }>;
+  zones: Array<{
+    id: string;
+    code: string;
+    name: string;
+    cityId?: string | null;
+    city?: string | null;
+  }>;
+};
+
+export type PricingAuditRow = {
+  id: string;
+  action: string;
+  entityId?: string | null;
+  metadata?: unknown;
+  createdAt: string;
+  actor?: {
+    id: string;
+    phone?: string | null;
+    admin?: { firstName?: string | null; lastName?: string | null } | null;
+  } | null;
+};
+
+export async function listPricingConfigurations(filters?: {
+  q?: string;
+  isActive?: boolean;
+  serviceCategoryId?: string;
+  vehicleCategoryId?: string;
+  zoneId?: string;
+  cityId?: string;
+}): Promise<PricingConfigRow[]> {
   if (!isLive()) return [];
-  return apiRequest<PricingConfigRow[]>("/admin/pricing-configurations");
+  const qs = new URLSearchParams();
+  if (filters?.q) qs.set("q", filters.q);
+  if (filters?.isActive != null) qs.set("isActive", String(filters.isActive));
+  if (filters?.serviceCategoryId) qs.set("serviceCategoryId", filters.serviceCategoryId);
+  if (filters?.vehicleCategoryId) qs.set("vehicleCategoryId", filters.vehicleCategoryId);
+  if (filters?.zoneId) qs.set("zoneId", filters.zoneId);
+  if (filters?.cityId) qs.set("cityId", filters.cityId);
+  const q = qs.toString();
+  return apiRequest<PricingConfigRow[]>(`/admin/pricing-configurations${q ? `?${q}` : ""}`);
+}
+
+export async function getPricingCatalog(): Promise<PricingCatalog> {
+  if (!isLive()) {
+    return { serviceCategories: [], vehicleCategories: [], zones: [] };
+  }
+  return apiRequest<PricingCatalog>("/admin/pricing-catalog");
+}
+
+export async function createPricingConfiguration(input: {
+  serviceCategoryId: string;
+  vehicleCategoryId: string;
+  cityId?: string | null;
+  zoneId?: string | null;
+  currency?: string;
+  baseFare: number;
+  perKmRate: number;
+  perMinuteRate: number;
+  waitingPerMinute?: number;
+  freeWaitingMinutes?: number;
+  bookingFee?: number;
+  nightSurchargePercent?: number;
+  nightStartMinute?: number | null;
+  nightEndMinute?: number | null;
+  airportSurcharge?: number;
+  taxPercent?: number;
+  minimumFare: number;
+  cancellationFee?: number;
+  commissionPercent: number;
+  isActive?: boolean;
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+}): Promise<PricingConfigRow> {
+  if (!isLive()) throw new Error("Live backend required");
+  return apiRequest<PricingConfigRow>("/admin/pricing-configurations", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function duplicatePricingConfiguration(configId: string): Promise<PricingConfigRow> {
+  if (!isLive()) throw new Error("Live backend required");
+  return apiRequest<PricingConfigRow>(`/admin/pricing-configurations/${configId}/duplicate`, {
+    method: "POST",
+  });
+}
+
+export async function listPricingConfigurationHistory(
+  configId: string,
+): Promise<PricingAuditRow[]> {
+  if (!isLive()) return [];
+  return apiRequest<PricingAuditRow[]>(`/admin/pricing-configurations/${configId}/history`);
 }
 
 export async function updatePricingConfiguration(
@@ -197,10 +309,21 @@ export async function updatePricingConfiguration(
     perKmRate: number;
     perMinuteRate: number;
     waitingPerMinute: number;
+    freeWaitingMinutes: number;
+    bookingFee: number;
+    nightSurchargePercent: number;
+    nightStartMinute: number | null;
+    nightEndMinute: number | null;
+    airportSurcharge: number;
+    taxPercent: number;
     minimumFare: number;
     cancellationFee: number;
     commissionPercent: number;
     isActive: boolean;
+    cityId: string | null;
+    zoneId: string | null;
+    effectiveFrom: string;
+    effectiveTo: string | null;
   }>,
 ) {
   if (!isLive()) throw new Error("Live backend required");

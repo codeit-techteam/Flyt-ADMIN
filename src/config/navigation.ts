@@ -52,6 +52,7 @@ const SAFETY_OPS_PREFIXES = [
   "/safety/responders",
   "/safety/compensation",
   "/safety/reports",
+  "/safety/analytics",
 ] as const;
 
 /** True for SOS queue + incident detail — false for Safety Operations pages. */
@@ -114,6 +115,7 @@ export const navGroups: NavGroup[] = [
       },
       { label: "SOS Responders", href: "/safety/responders", icon: Siren },
       { label: "SOS Compensation", href: "/safety/compensation", icon: BadgeIndianRupee },
+      { label: "SOS Analytics", href: "/safety/analytics", icon: BarChart3 },
       { label: "Incident Reports", href: "/safety/reports", icon: FileText },
     ],
   },
@@ -181,6 +183,9 @@ export function getNavLabel(pathname: string): string {
   }
   if (pathname.startsWith("/safety/compensation")) {
     return "SOS Compensation";
+  }
+  if (pathname.startsWith("/safety/analytics")) {
+    return "SOS Analytics";
   }
   if (isSosPath(pathname)) {
     return "SOS Incidents";

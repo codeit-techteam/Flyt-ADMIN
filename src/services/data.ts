@@ -1,3 +1,8 @@
+import {
+  findCityForLatLng,
+  opsCityQueryValue,
+  type OpsCitySelection,
+} from "@/config/cities";
 import { env } from "@/config/env";
 import { ALL_ZONES_ID, OPERATIONAL_ZONES, type ZoneSelectionId } from "@/config/zones";
 import { resolveDateRange } from "@/lib/date-range";
@@ -68,11 +73,42 @@ export function getDataMode(): DataMode {
   return "demo";
 }
 
+type DashboardOperationalEvent = {
+  id: string;
+  title: string;
+  at: string;
+  tone: "info" | "warning" | "danger" | "success";
+};
+
+function mapDashboardEvents(
+  events:
+    | Array<{
+        id: string;
+        title: string;
+        createdAt: string;
+        severity?: string;
+      }>
+    | undefined,
+): DashboardOperationalEvent[] {
+  return (events ?? []).map((e) => ({
+    id: e.id,
+    title: e.title,
+    at: e.createdAt,
+    tone:
+      e.severity === "critical"
+        ? "danger"
+        : e.severity === "warning"
+          ? "warning"
+          : "info",
+  }));
+}
+
 export async function getDashboard(options?: {
   period?: ReportingDateRange;
   preset?: DateRangePreset;
   from?: string;
   to?: string;
+  cityId?: OpsCitySelection;
 }) {
   const period =
     options?.period ??
@@ -89,6 +125,8 @@ export async function getDashboard(options?: {
       from: period.from,
       to: period.to,
     });
+    const cityParam = opsCityQueryValue(options?.cityId ?? "all");
+    if (cityParam) params.set("cityId", cityParam);
     const live = await apiRequest<{
       kpis?: Partial<DashboardKpis> & Record<string, number>;
       charts?: DashboardCharts;
@@ -97,6 +135,13 @@ export async function getDashboard(options?: {
       openSos?: number;
       pendingPayments?: number;
       commissionToday?: number;
+      events?: Array<{
+        id: string;
+        title: string;
+        createdAt: string;
+        severity?: string;
+      }>;
+      fleetAttention?: { pendingVehicles: number; unassignedVehicles: number };
     }>(`/admin/dashboard?${params}`);
 
     const k = live.kpis ?? {};
@@ -138,10 +183,17 @@ export async function getDashboard(options?: {
       (hour) => ({ hour, rides: activityBuckets.get(hour) ?? 0 }),
     );
 
-    const [recentRides, pendingApprovals] = await Promise.all([
-      listRides({}).catch(() => [] as Ride[]),
-      listPilots({ verification: "pending" }).catch(() => [] as Pilot[]),
+    const [recentRides, pendingApprovals, criticalAlerts, fleetLists] = await Promise.all([
+      listRides({ cityId: options?.cityId }),
+      listPilots({ verification: "pending" }),
+      loadLiveCriticalSosAlerts(),
+      listVehicles({}),
     ]);
+
+    const pendingVehicles = fleetLists.filter((v) =>
+      ["pending", "under_review", "needs_correction"].includes(v.verification),
+    );
+    const unassignedVehicles = fleetLists.filter((v) => !v.pilotId);
 
     return {
       mode: "live" as DataMode,
@@ -150,12 +202,12 @@ export async function getDashboard(options?: {
       kpis,
       charts,
       activity,
-      events: [],
+      events: mapDashboardEvents(live.events),
       recentRides: recentRides.slice(0, 8),
       pendingApprovals: pendingApprovals.slice(0, 8),
-      criticalAlerts: [],
-      pendingVehicles: [],
-      unassignedVehicles: [],
+      criticalAlerts,
+      pendingVehicles,
+      unassignedVehicles,
     };
   }
 
@@ -187,6 +239,40 @@ export async function getDashboard(options?: {
   };
 }
 
+async function loadLiveCriticalSosAlerts(): Promise<SosIncident[]> {
+  const { listSosIncidents } = await import("@/services/sos");
+  const { items } = await listSosIncidents({ limit: 20 });
+  const open = items.filter(
+    (i) => !["RESOLVED", "CLOSED", "CANCELLED", "FALSE_ALARM"].includes(i.status),
+  );
+  return open.slice(0, 8).map((item) => {
+    const lat = item.lastLatitude;
+    const lng = item.lastLongitude;
+    const city =
+      lat != null && lng != null
+        ? (findCityForLatLng(lat, lng)?.name ?? "Unknown location")
+        : "Unknown location";
+    const severityRaw = item.severity.toLowerCase();
+    const severity = (
+      ["low", "medium", "high", "critical"].includes(severityRaw) ? severityRaw : "high"
+    ) as SosIncident["severity"];
+    return {
+      id: item.id,
+      rideId: item.rideId ?? "",
+      reporter: item.triggeredByRole === "PILOT" ? "pilot" : "customer",
+      reporterName: item.customer?.name ?? item.pilot?.name ?? item.incidentNumber,
+      pilotName: item.pilot?.name ?? "—",
+      severity,
+      status: "open",
+      city,
+      zoneId: null,
+      summary: `${item.incidentNumber} · ${item.status.replaceAll("_", " ")}`,
+      openedAt: item.triggerTime,
+      updatedAt: item.triggerTime,
+    };
+  });
+}
+
 export async function listRides(filters?: {
   q?: string;
   status?: string;
@@ -196,10 +282,13 @@ export async function listRides(filters?: {
   assignment?: string;
   payment?: string;
   rideType?: string;
+  cityId?: OpsCitySelection;
 }): Promise<Ride[]> {
   if (isLiveAdminDataEnabled()) {
     const { apiRequest } = await import("@/lib/api-client");
     const params = new URLSearchParams({ limit: "100", page: "1" });
+    const cityParam = opsCityQueryValue(filters?.cityId ?? "all");
+    if (cityParam) params.set("cityId", cityParam);
     if (filters?.status && filters.status !== "all") {
       params.set("status", filters.status.toUpperCase());
     }
@@ -268,12 +357,8 @@ export async function listRides(filters?: {
 
 export async function getScheduleSettings(): Promise<Record<string, unknown> | null> {
   if (!isLiveAdminDataEnabled()) return null;
-  try {
-    const { apiRequest } = await import("@/lib/api-client");
-    return await apiRequest<Record<string, unknown>>("/admin/schedule-settings");
-  } catch {
-    return null;
-  }
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest<Record<string, unknown>>("/admin/schedule-settings");
 }
 
 export async function updateScheduleSettings(
@@ -970,14 +1055,30 @@ export async function getIncident(id: string): Promise<SosIncident | null> {
   return demoIncidents.find((i) => i.id === id) ?? null;
 }
 
-/** Zone-filtered live rides + open SOS for Hyderabad Live Operations. */
+/** Zone-filtered live rides + open SOS for city-scoped Live Operations. */
 export async function getLiveOperations(
   zoneId: ZoneSelectionId = ALL_ZONES_ID,
+  options?: { cityId?: OpsCitySelection },
 ): Promise<LiveOperationsSnapshot> {
   if (isLiveAdminDataEnabled()) {
     const { apiRequest } = await import("@/lib/api-client");
+    const {
+      buildByZoneFromRides,
+      computeLiveCounts,
+      filterPilotsByOpsCity,
+      filterRidesByOpsCity,
+      filterRidesByZone,
+      filterSosByOpsCity,
+      filterSosByZone,
+    } = await import("@/lib/live-operations");
+    const opsCityId = options?.cityId ?? "all";
+    const cityParam = opsCityQueryValue(opsCityId);
+    const liveUrl = cityParam
+      ? `/admin/live-operations?cityId=${encodeURIComponent(cityParam)}`
+      : "/admin/live-operations";
     const live = await apiRequest<{
       generatedAt?: string;
+      cityId?: string | null;
       counts: {
         activeRides: number;
         searching: number;
@@ -993,6 +1094,8 @@ export async function getLiveOperations(
         firstName?: string | null;
         lastName?: string | null;
         availability?: string;
+        cityId?: string | null;
+        city?: string | null;
         location?: {
           latitude?: number | null;
           longitude?: number | null;
@@ -1003,7 +1106,7 @@ export async function getLiveOperations(
           plateNumber?: string | null;
           category?: { code?: string | null } | null;
         } | null;
-        activeRide?: { id?: string } | null;
+        activeRide?: { id?: string; status?: string } | null;
       }>;
       sos: Array<{
         id: string;
@@ -1012,6 +1115,9 @@ export async function getLiveOperations(
         severity?: string;
         rideId?: string | null;
         createdAt?: string;
+        cityId?: string | null;
+        city?: string | null;
+        state?: string | null;
         lastLatitude?: number | null;
         lastLongitude?: number | null;
         lastLocationAt?: string | null;
@@ -1019,76 +1125,145 @@ export async function getLiveOperations(
         triggerLongitude?: number | null;
         locationStale?: boolean;
       }>;
-    }>("/admin/live-operations");
+      byZone?: Array<{
+        zoneId: string;
+        code?: string;
+        name?: string;
+        city?: string;
+        activeRides: number;
+        searching: number;
+        inProgress?: number;
+        openSos: number;
+      }>;
+    }>(liveUrl);
 
-    const activeRides = (live.rides ?? []).map((r) => mapBackendRide(r as never));
-    const pilots: LivePilotPin[] = (live.pilots ?? []).map((p) => ({
-      id: p.id,
-      name: [p.firstName, p.lastName].filter(Boolean).join(" ") || "Pilot",
-      availability:
-        (p.availability ?? "").toUpperCase() === "BUSY"
-          ? "busy"
-          : (p.availability ?? "").toUpperCase() === "ONLINE"
-            ? "online"
-            : "offline",
-      latitude: p.location?.latitude ?? null,
-      longitude: p.location?.longitude ?? null,
-      recordedAt: p.location?.recordedAt ?? null,
-      stale: Boolean(p.location?.stale),
-      vehicleCategory: p.vehicle?.category?.code ?? null,
-      plateNumber: p.vehicle?.plateNumber ?? null,
-      activeRideId: p.activeRide?.id ?? null,
-    }));
+    // Backend is authoritative for cityId; still apply defensive FE filter so
+    // a Kolkata ride can never render under a Hyderabad-selected view.
+    const cityRides = filterRidesByOpsCity(
+      (live.rides ?? []).map((r) => mapBackendRide(r as never)),
+      opsCityId,
+    );
+    const activeRides = filterRidesByZone(cityRides, zoneId);
 
-    const openSos: SosIncident[] = (live.sos ?? []).map((s) => {
-      const openedAt = s.createdAt ?? new Date().toISOString();
-      const severityRaw = (s.severity ?? "HIGH").toLowerCase();
-      const severity = (
-        ["low", "medium", "high", "critical"].includes(severityRaw) ? severityRaw : "high"
-      ) as SosIncident["severity"];
-      return {
-        id: s.id,
-        rideId: s.rideId ?? "",
-        reporter: "customer",
-        reporterName: s.incidentNumber ?? s.id,
-        pilotName: "—",
-        severity,
-        status: "open",
-        city: "Hyderabad",
-        zoneId: "gachibowli",
-        summary: `SOS ${s.incidentNumber ?? s.id} · ${s.status ?? "OPEN"}`,
-        openedAt,
-        updatedAt: openedAt,
-        lastLatitude: s.lastLatitude,
-        lastLongitude: s.lastLongitude,
-        triggerLatitude: s.triggerLatitude,
-        triggerLongitude: s.triggerLongitude,
-      } as SosIncident & {
-        lastLatitude?: number | null;
-        lastLongitude?: number | null;
-        triggerLatitude?: number | null;
-        triggerLongitude?: number | null;
-      };
-    });
+    let pilots: LivePilotPin[] = filterPilotsByOpsCity(
+      (live.pilots ?? []).map((p) => {
+        const loc = p.location as {
+          latitude?: number | null;
+          longitude?: number | null;
+          heading?: number | null;
+          speedMps?: number | null;
+          accuracyM?: number | null;
+          recordedAt?: string | null;
+          stale?: boolean;
+        } | null;
+        const row = p as typeof p & {
+          cityId?: string | null;
+          city?: string | null;
+        };
+        return {
+          id: p.id,
+          name: [p.firstName, p.lastName].filter(Boolean).join(" ") || "Pilot",
+          availability:
+            (p.availability ?? "").toUpperCase() === "BUSY"
+              ? "busy"
+              : (p.availability ?? "").toUpperCase() === "ONLINE"
+                ? "online"
+                : "offline",
+          latitude: loc?.latitude ?? null,
+          longitude: loc?.longitude ?? null,
+          heading: loc?.heading ?? null,
+          speedMps: loc?.speedMps ?? null,
+          accuracyM: loc?.accuracyM ?? null,
+          recordedAt: loc?.recordedAt ?? null,
+          stale: Boolean(loc?.stale),
+          vehicleCategory: p.vehicle?.category?.code ?? null,
+          plateNumber: p.vehicle?.plateNumber ?? null,
+          activeRideId: p.activeRide?.id ?? null,
+          cityId: row.cityId ?? null,
+          city: row.city ?? null,
+        };
+      }),
+      opsCityId,
+    );
+
+    const citySos = filterSosByOpsCity(
+      (live.sos ?? []).map((s) => {
+        const openedAt = s.createdAt ?? new Date().toISOString();
+        const severityRaw = (s.severity ?? "HIGH").toLowerCase();
+        const severity = (
+          ["low", "medium", "high", "critical"].includes(severityRaw) ? severityRaw : "high"
+        ) as SosIncident["severity"];
+        const lat = s.lastLatitude ?? s.triggerLatitude;
+        const lng = s.lastLongitude ?? s.triggerLongitude;
+        const city =
+          s.city?.trim() ||
+          (lat != null && lng != null
+            ? (findCityForLatLng(Number(lat), Number(lng))?.name ?? "Unknown location")
+            : "Unknown location");
+        return {
+          id: s.id,
+          rideId: s.rideId ?? "",
+          reporter: "customer",
+          reporterName: s.incidentNumber ?? s.id,
+          pilotName: "—",
+          severity,
+          status: "open",
+          city,
+          zoneId: null,
+          summary: `SOS ${s.incidentNumber ?? s.id} · ${s.status ?? "OPEN"}`,
+          openedAt,
+          updatedAt: openedAt,
+          lastLatitude: s.lastLatitude,
+          lastLongitude: s.lastLongitude,
+          triggerLatitude: s.triggerLatitude,
+          triggerLongitude: s.triggerLongitude,
+        } as SosIncident & {
+          lastLatitude?: number | null;
+          lastLongitude?: number | null;
+          triggerLatitude?: number | null;
+          triggerLongitude?: number | null;
+        };
+      }),
+      opsCityId,
+    );
+
+    const zoneRideIds = new Set(activeRides.map((r) => r.id));
+    const openSos = filterSosByZone(citySos, zoneId, zoneRideIds);
+
+    // Zone filter: keep available/idle fleet visible (operators need supply), and
+    // keep on-trip pilots whose active ride is in the selected zone. Do not hide
+    // the entire city fleet just because idle pilots have no ride.zoneId.
+    if (zoneId !== ALL_ZONES_ID) {
+      const ridePilotIds = new Set(
+        activeRides.map((r) => r.pilotId).filter((id): id is string => Boolean(id)),
+      );
+      pilots = pilots.filter((p) => {
+        if (p.availability === "online") return true;
+        if (ridePilotIds.has(p.id)) return true;
+        if (p.activeRideId != null && zoneRideIds.has(p.activeRideId)) return true;
+        return false;
+      });
+    }
+
+    const byZone = buildByZoneFromRides(cityRides, citySos, live.byZone);
+
+    const counts = computeLiveCounts(activeRides, openSos, pilots);
 
     return {
       zoneId,
+      opsCityId,
       activeRides,
       openSos,
       pilots,
       generatedAt: live.generatedAt,
       isLive: true,
       counts: {
-        activeRides: live.counts.activeRides,
-        searching: live.counts.searching,
-        inProgress: live.counts.inProgress,
-        openSos: live.counts.openSos,
-        criticalSos: openSos.filter((i) => i.severity === "critical").length,
-        onlinePilots: live.counts.onlinePilots,
-        busyPilots: live.counts.busyPilots,
-        stalePilotLocations: live.counts.stalePilotLocations,
+        ...counts,
+        // Prefer recomputed list-aligned counts; keep stale from pilots array
+        stalePilotLocations:
+          counts.stalePilotLocations ?? live.counts.stalePilotLocations,
       },
-      byZone: [],
+      byZone,
     };
   }
 
@@ -1270,6 +1445,11 @@ export async function listPromos(): Promise<PromoCode[]> {
 }
 
 export async function listAdmins(): Promise<AdminUser[]> {
+  if (isLiveAdminDataEnabled()) {
+    const { listAdminTeam } = await import("@/services/admin-team");
+    const result = await listAdminTeam({ page: 1, limit: 100 });
+    return result.items;
+  }
   await delay();
   return demoAdmins;
 }
@@ -1277,12 +1457,19 @@ export async function listAdmins(): Promise<AdminUser[]> {
 export async function listAuditLogs(filters?: {
   entityType?: string;
   action?: string;
+  q?: string;
+  page?: number;
+  limit?: number;
 }): Promise<AuditLog[]> {
   if (isLiveAdminDataEnabled()) {
     const { apiRequest } = await import("@/lib/api-client");
-    const params = new URLSearchParams({ limit: "100", page: "1" });
+    const params = new URLSearchParams({
+      limit: String(filters?.limit ?? 100),
+      page: String(filters?.page ?? 1),
+    });
     if (filters?.entityType) params.set("entityType", filters.entityType);
     if (filters?.action) params.set("action", filters.action);
+    if (filters?.q) params.set("q", filters.q);
     const live = await apiRequest<{
       items: Array<{
         id: string;
@@ -1290,23 +1477,33 @@ export async function listAuditLogs(filters?: {
         entityType: string;
         entityId?: string | null;
         createdAt: string;
+        outcome?: string;
+        ipAddress?: string | null;
+        metadata?: Record<string, unknown>;
         actor?: {
+          id?: string;
           email?: string | null;
+          name?: string | null;
           admin?: { firstName?: string | null; lastName?: string | null } | null;
         } | null;
       }>;
     }>(`/admin/audit-logs?${params}`);
 
     return (live.items ?? []).map((row) => {
-      const adminName = [row.actor?.admin?.firstName, row.actor?.admin?.lastName]
-        .filter(Boolean)
-        .join(" ");
+      const adminName =
+        row.actor?.name ||
+        [row.actor?.admin?.firstName, row.actor?.admin?.lastName].filter(Boolean).join(" ");
       return {
         id: row.id,
         actorName: adminName || row.actor?.email || "Admin",
+        actorId: row.actor?.id ?? null,
+        actorEmail: row.actor?.email ?? null,
         action: row.action,
         entity: row.entityType,
         entityId: row.entityId ?? "",
+        outcome: row.outcome ?? null,
+        ipAddress: row.ipAddress ?? null,
+        metadata: row.metadata ?? null,
         createdAt: row.createdAt,
       };
     });
@@ -1324,12 +1521,14 @@ export async function listScheduledRides(filters?: {
 }): Promise<{
   rides: Ride[];
   attentionCounts: {
+    all: number;
     upcoming: number;
     today: number;
     unassigned: number;
     late: number;
     dispatching: number;
     failed: number;
+    cancelled: number;
   };
   total: number;
 }> {
@@ -1344,18 +1543,38 @@ export async function listScheduledRides(filters?: {
       items: unknown[];
       total: number;
       attentionCounts: {
+        all?: number;
         upcoming: number;
         today: number;
         unassigned: number;
         late: number;
         dispatching: number;
         failed: number;
+        cancelled?: number;
       };
     }>(`/admin/scheduled-rides?${params}`);
 
+    const counts = live.attentionCounts ?? {
+      upcoming: 0,
+      today: 0,
+      unassigned: 0,
+      late: 0,
+      dispatching: 0,
+      failed: 0,
+    };
+
     return {
       rides: (live.items ?? []).map((row) => mapBackendRide(row as never)),
-      attentionCounts: live.attentionCounts,
+      attentionCounts: {
+        all: counts.all ?? live.total ?? 0,
+        upcoming: counts.upcoming ?? 0,
+        today: counts.today ?? 0,
+        unassigned: counts.unassigned ?? 0,
+        late: counts.late ?? 0,
+        dispatching: counts.dispatching ?? 0,
+        failed: counts.failed ?? 0,
+        cancelled: counts.cancelled ?? 0,
+      },
       total: live.total,
     };
   }
@@ -1365,12 +1584,14 @@ export async function listScheduledRides(filters?: {
   return {
     rides,
     attentionCounts: {
+      all: rides.length,
       upcoming: rides.length,
       today: rides.length,
       unassigned: rides.filter((r) => !r.pilotId).length,
       late: 0,
       dispatching: 0,
       failed: 0,
+      cancelled: 0,
     },
     total: rides.length,
   };

@@ -9,7 +9,7 @@ export function GoogleMapsProvider({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
   return (
-    <APIProvider apiKey={adminMapsApiKey} libraries={["maps"]}>
+    <APIProvider apiKey={adminMapsApiKey} libraries={["maps", "drawing", "places"]}>
       {children}
     </APIProvider>
   );

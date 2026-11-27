@@ -1,5 +1,6 @@
 "use client";
 
+import { OpsCitySelect } from "@/components/layout/ops-city-select";
 import { Logo } from "@/components/layout/logo";
 import { brand } from "@/config/brand";
 import { SOS_NAV_ITEM, isSosPath, navGroups, type NavGroup } from "@/config/navigation";
@@ -48,15 +49,37 @@ export function Sidebar({
 
   useEffect(() => {
     setUser(getSession());
-    Promise.all([getUnreadNotificationCount(), getOpenSosCount()])
-      .then(([n, sos]) => {
-        setUnread(n);
-        setOpenSos(sos);
-      })
-      .catch(() => {
-        setUnread(0);
-        setOpenSos(0);
-      });
+    const loadBadges = () => {
+      Promise.all([getUnreadNotificationCount(), getOpenSosCount()])
+        .then(([n, sos]) => {
+          setUnread(n);
+          setOpenSos(sos);
+        })
+        .catch(() => {
+          setUnread(0);
+          setOpenSos(0);
+        });
+    };
+    loadBadges();
+    const poll = setInterval(loadBadges, 20_000);
+    let unsub: (() => void) | undefined;
+    void import("@/lib/admin-socket").then(
+      ({ ADMIN_SOCKET_EVENTS, connectAdminSocket, subscribeAdminEvents }) => {
+        connectAdminSocket();
+        unsub = subscribeAdminEvents(
+          [
+            ADMIN_SOCKET_EVENTS.sosAlert,
+            ADMIN_SOCKET_EVENTS.sosUpdate,
+            ADMIN_SOCKET_EVENTS.sosResponder,
+          ],
+          () => loadBadges(),
+        );
+      },
+    );
+    return () => {
+      clearInterval(poll);
+      unsub?.();
+    };
   }, [pathname]);
 
   // Focus the active section on route change so items like Pricing aren't buried below the fold.
@@ -122,7 +145,7 @@ export function Sidebar({
           </p>
           <p className="flex items-center gap-1 truncate text-sm font-semibold text-white">
             <MapPin className="h-3.5 w-3.5 shrink-0 text-[#c4a5ef]" />
-            Hyderabad · TG
+            <OpsCitySelect variant="sidebar" />
           </p>
         </div>
       </div>

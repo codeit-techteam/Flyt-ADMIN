@@ -63,9 +63,18 @@ function VehiclesContent() {
   const columns: Column<Vehicle>[] = [
     {
       key: "id",
-      header: "ID",
+      header: "Vehicle ID",
       render: (v) => (
-        <span className="font-mono text-xs font-semibold text-flyt-purple">{v.id}</span>
+        <div>
+          <span className="font-mono text-xs font-semibold text-flyt-purple">
+            {v.vehicleNumber ?? v.id.slice(0, 8)}
+          </span>
+          {v.vehicleNumber ? (
+            <p className="mt-0.5 truncate font-mono text-[10px] text-muted" title={v.id}>
+              {v.id.slice(0, 8)}…
+            </p>
+          ) : null}
+        </div>
       ),
     },
     {

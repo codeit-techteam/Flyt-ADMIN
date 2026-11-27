@@ -26,6 +26,7 @@ export interface SurgePolicy {
   entryPressure: number | string;
   exitPressure: number | string;
   minimumDemand: number;
+  minimumSupply?: number;
   thresholds: SurgeThresholdBand[] | unknown;
   version: number;
   updatedAt: string;
@@ -170,10 +171,96 @@ export async function previewSurgePolicy(
   });
 }
 
-export async function emergencyDisableSurge(reason?: string): Promise<void> {
+export async function emergencyDisableSurge(input: {
+  reason: string;
+  cityId?: string;
+  zoneId?: string;
+}): Promise<void> {
   if (!isLive()) throw new Error("Backend required");
   await apiRequest(`/admin/pricing/surge/emergency-disable`, {
     method: "POST",
-    body: { reason },
+    body: input,
+  });
+}
+
+export async function emergencyEnableSurge(scope?: {
+  cityId?: string;
+  zoneId?: string;
+}): Promise<void> {
+  if (!isLive()) throw new Error("Backend required");
+  await apiRequest(`/admin/pricing/surge/emergency-enable`, {
+    method: "POST",
+    body: scope ?? {},
+  });
+}
+
+export type SurgeCellRow = {
+  h3CellId: string;
+  cityId: string;
+  zoneId: string | null;
+  categoryId: string;
+  activeDemand: number;
+  availableSupply: number;
+  demandPressure: number;
+  appliedMultiplier: number;
+  proposedMultiplier: number;
+  eligibilityStatus: string;
+  eligibilityReason: string | null;
+  policyId: string | null;
+  policyVersion: number | null;
+  degraded: boolean;
+  dataFreshnessSeconds: number;
+  calculatedAt: string;
+};
+
+export async function listSurgeCells(cityId?: string): Promise<SurgeCellRow[]> {
+  if (!isLive()) return [];
+  const q = cityId ? `?cityId=${encodeURIComponent(cityId)}` : "";
+  return apiRequest(`/admin/pricing/surge/cells${q}`);
+}
+
+export async function getSurgeCellDetail(
+  cellId: string,
+  cityId?: string,
+): Promise<SurgeCellRow | null> {
+  if (!isLive()) return null;
+  const q = cityId ? `?cityId=${encodeURIComponent(cityId)}` : "";
+  return apiRequest(`/admin/pricing/surge/cells/${encodeURIComponent(cellId)}${q}`);
+}
+
+export type CreateSurgePolicyInput = {
+  name: string;
+  cityId: string;
+  zoneId?: string | null;
+  categoryId?: string | null;
+  enabled?: boolean;
+  published?: boolean;
+  priority?: number;
+  minimumDemand?: number;
+  minimumSupply?: number;
+  maximumMultiplier?: number;
+  entryPressure?: number;
+  exitPressure?: number;
+  thresholds?: SurgeThresholdBand[];
+  effectiveFrom?: string;
+  effectiveUntil?: string | null;
+};
+
+export async function createSurgePolicy(input: CreateSurgePolicyInput): Promise<SurgePolicy> {
+  if (!isLive()) throw new Error("Backend required");
+  return apiRequest<SurgePolicy>("/admin/pricing/surge", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function updateSurgePolicy(
+  policyId: string,
+  patch: Partial<CreateSurgePolicyInput>,
+): Promise<SurgePolicy> {
+  if (!isLive()) throw new Error("Backend required");
+  return apiRequest<SurgePolicy>(`/admin/pricing/surge/${policyId}`, {
+    method: "PATCH",
+    body: patch,
   });
 }

@@ -2,10 +2,15 @@ import { Badge } from "@/components/ui/badge";
 import type { VerificationStatus } from "@/types";
 import { BadgeCheck, MapPin, Nfc, UserRound } from "lucide-react";
 
-/** Formats Pilot reference for card display (readable groups of 4). */
+/**
+ * Formats Pilot reference for card display.
+ * Production Pilot IDs (PLT…) stay intact; legacy UUID-only values are grouped.
+ */
 export function formatPilotIdDisplay(id: string): string {
-  const cleaned = id.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-  if (cleaned.length <= 4) return cleaned || id;
+  const raw = id.trim();
+  if (/^PLT[A-Z0-9]+$/i.test(raw)) return raw.toUpperCase();
+  const cleaned = raw.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (cleaned.length <= 4) return cleaned || raw;
   const parts: string[] = [];
   for (let i = 0; i < cleaned.length; i += 4) {
     parts.push(cleaned.slice(i, i + 4));
@@ -15,10 +20,13 @@ export function formatPilotIdDisplay(id: string): string {
 
 function cityCode(city?: string): string {
   const c = (city ?? "").trim().toLowerCase();
+  if (!c || c.includes("unknown")) return "—";
+  if (c.startsWith("kolkata") || c.startsWith("calcutta")) return "CCU";
   if (c.startsWith("bengal")) return "BLR";
   if (c.startsWith("chennai") || c.startsWith("madras")) return "MAA";
   if (c.startsWith("mumbai") || c.startsWith("bombay")) return "BOM";
-  return "HYD";
+  if (c.startsWith("hyderabad")) return "HYD";
+  return c.slice(0, 3).toUpperCase();
 }
 
 function cardStatus(verification: VerificationStatus): { label: string; tone: "success" | "info" | "warning" | "danger" | "neutral" } {
@@ -51,7 +59,7 @@ export function PilotIdCard({
   verification: VerificationStatus;
   vehicleLabel?: string;
 }) {
-  const cityLabel = city?.trim() || "Hyderabad";
+  const cityLabel = city?.trim() || "Unknown location";
   const displayId = formatPilotIdDisplay(pilotId);
   const status = cardStatus(verification);
   const phoneDigits = phone.replace(/\D/g, "");

@@ -30,9 +30,18 @@ function CustomersContent() {
   const columns: Column<Customer>[] = [
     {
       key: "id",
-      header: "ID",
+      header: "Customer ID",
       render: (c) => (
-        <span className="font-mono text-xs font-semibold text-flyt-purple">{c.id}</span>
+        <div>
+          <span className="font-mono text-xs font-semibold text-flyt-purple">
+            {c.customerNumber ?? c.id.slice(0, 8)}
+          </span>
+          {c.customerNumber ? (
+            <p className="mt-0.5 truncate font-mono text-[10px] text-muted" title={c.id}>
+              {c.id.slice(0, 8)}…
+            </p>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -61,7 +70,9 @@ function CustomersContent() {
       key: "zone",
       header: "Zone",
       render: (c) => (
-        <span className="text-sm font-medium text-ink">{getZoneLabel(c.zoneId)}</span>
+        <span className="text-sm font-medium text-ink">
+          {c.zoneId ? getZoneLabel(c.zoneId) : "—"}
+        </span>
       ),
     },
     {
@@ -121,7 +132,7 @@ function CustomersContent() {
               onChange={(e) => setQ(e.target.value)}
             />
             <Select label="Zone" value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-              <option value={ALL_ZONES_ID}>All Hyderabad zones</option>
+              <option value={ALL_ZONES_ID}>All zones</option>
               {OPERATIONAL_ZONES.map((zone) => (
                 <option key={zone.id} value={zone.id}>
                   {zone.name}

@@ -24,22 +24,28 @@ import {
   addSosNote,
   asNumber,
   assignSosResponder,
+  cancelSosResponder,
   escalateSosIncident,
   expandSosSearch,
   getSosIncident,
+  listEligibleSosResponders,
   listSosResponders,
+  markSosFalseAlarm,
   personName,
   reassignSosResponder,
+  reopenSosIncident,
   resolveSosIncident,
   verifySosAssistance,
 } from "@/services/sos";
 import type {
+  SosEligibleRespondersResult,
   SosIncidentDetail,
   SosLiveSeverity,
   SosLiveStatus,
   SosResponder,
 } from "@/types";
-import { ArrowLeft, Phone, RefreshCw, ShieldAlert } from "lucide-react";
+import { ResponderStatusBadge } from "@/components/safety/responder-status-badge";
+import { ArrowLeft, ExternalLink, Phone, RefreshCw, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -89,6 +95,7 @@ export default function SosIncidentDetailPage() {
   const { push } = useToast();
   const [incident, setIncident] = useState<SosIncidentDetail | null>(null);
   const [responders, setResponders] = useState<SosResponder[]>([]);
+  const [eligible, setEligible] = useState<SosEligibleRespondersResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState("");
@@ -96,16 +103,19 @@ export default function SosIncidentDetailPage() {
   const [externalRef, setExternalRef] = useState("");
   const [resolveReason, setResolveReason] = useState("");
   const [assignPilotId, setAssignPilotId] = useState("");
+  const [showAllResponders, setShowAllResponders] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [detail, responderRes] = await Promise.all([
+      const [detail, responderRes, eligibleRes] = await Promise.all([
         getSosIncident(params.id),
-        listSosResponders(),
+        listSosResponders({ paged: true, status: "ALL", limit: 100 }),
+        listEligibleSosResponders(params.id).catch(() => null),
       ]);
       setIncident(detail);
       setResponders(responderRes.responders);
+      setEligible(eligibleRes);
       if (detail?.assignment?.pilotId) {
         setAssignPilotId(detail.assignment.pilotId);
       }
@@ -173,7 +183,7 @@ export default function SosIncidentDetailPage() {
       pins.push({
         latitude: incident.lastLatitude,
         longitude: incident.lastLongitude,
-        label: "Last known",
+        label: incident.locationStale ? "Incident (stale)" : "Incident (live)",
         tone: "danger",
         live: !incident.locationStale,
       });
@@ -185,7 +195,36 @@ export default function SosIncidentDetailPage() {
         tone: "danger",
       });
     }
+    if (incident.ride) {
+      pins.push({
+        latitude: incident.ride.pickupLat,
+        longitude: incident.ride.pickupLng,
+        label: "Pickup",
+        tone: "primary",
+      });
+      pins.push({
+        latitude: incident.ride.dropLat,
+        longitude: incident.ride.dropLng,
+        label: "Drop",
+        tone: "muted",
+      });
+    }
+    if (incident.responderLocation) {
+      const stale = incident.responderLocation.freshnessSeconds > 120;
+      pins.push({
+        latitude: incident.responderLocation.latitude,
+        longitude: incident.responderLocation.longitude,
+        label: stale ? "Responder (stale)" : "Responder",
+        tone: "primary",
+        live: !stale,
+      });
+    }
     return pins;
+  }, [incident]);
+
+  const mapsExternalUrl = useMemo(() => {
+    if (!incident?.lastLatitude || !incident?.lastLongitude) return null;
+    return `https://www.google.com/maps?q=${incident.lastLatitude},${incident.lastLongitude}`;
   }, [incident]);
 
   const trail = useMemo(() => {
@@ -242,6 +281,12 @@ export default function SosIncidentDetailPage() {
         <Badge tone={severityTone(incident.severity)}>
           {SOS_SEVERITY_LABEL[incident.severity]}
         </Badge>
+        {incident.ageLabel ? <Badge tone="neutral">Age {incident.ageLabel}</Badge> : null}
+        {incident.responseTimeLabel ? (
+          <Badge tone="info">Response {incident.responseTimeLabel}</Badge>
+        ) : null}
+        {incident.city ? <Badge tone="neutral">{incident.city}</Badge> : null}
+        {incident.needsIntervention ? <Badge tone="danger">Needs intervention</Badge> : null}
         {incident.acknowledgedAt ? (
           <Badge tone="info">Acknowledged {formatRelative(incident.acknowledgedAt)}</Badge>
         ) : (
@@ -414,15 +459,34 @@ export default function SosIncidentDetailPage() {
                   }
                 />
               )}
-              {incident.locationShareUrl ? (
-                <a
-                  href={incident.locationShareUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs font-medium text-flyt-purple hover:underline"
-                >
-                  Public share link
-                </a>
+              <div className="flex flex-wrap gap-3">
+                {mapsExternalUrl ? (
+                  <a
+                    href={mapsExternalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-flyt-purple hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Open in Google Maps
+                  </a>
+                ) : null}
+                {incident.locationShareUrl ? (
+                  <a
+                    href={incident.locationShareUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-medium text-flyt-purple hover:underline"
+                  >
+                    Public share link
+                  </a>
+                ) : null}
+              </div>
+              {incident.ride ? (
+                <DetailGrid>
+                  <DetailField label="Pickup" value={incident.ride.pickupAddress ?? "—"} />
+                  <DetailField label="Drop" value={incident.ride.dropAddress ?? "—"} />
+                </DetailGrid>
               ) : null}
             </CardBody>
           </Card>
@@ -592,6 +656,50 @@ export default function SosIncidentDetailPage() {
                   Resolve & close
                 </Button>
               </div>
+              <Button
+                variant="outline"
+                disabled={closed || !!busy}
+                onClick={() => {
+                  if (
+                    !window.confirm(
+                      "Mark this incident as a false alarm? This closes the case.",
+                    )
+                  ) {
+                    return;
+                  }
+                  void runAction(
+                    "false-alarm",
+                    () =>
+                      markSosFalseAlarm(
+                        incident.id,
+                        resolveReason || "Marked false alarm by operator",
+                      ),
+                    "Marked as false alarm",
+                  );
+                }}
+              >
+                Mark false alarm
+              </Button>
+              {closed ? (
+                <Button
+                  variant="secondary"
+                  disabled={!!busy}
+                  onClick={() => {
+                    if (!window.confirm("Reopen this incident for further action?")) return;
+                    void runAction(
+                      "reopen",
+                      () =>
+                        reopenSosIncident(
+                          incident.id,
+                          resolveReason || "Reopened by operator",
+                        ),
+                      "Incident reopened",
+                    );
+                  }}
+                >
+                  Reopen incident
+                </Button>
+              ) : null}
             </CardBody>
           </Card>
 
@@ -642,19 +750,105 @@ export default function SosIncidentDetailPage() {
                 </div>
               ) : null}
 
+              {eligible && eligible.eligible.length === 0 ? (
+                <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-xs text-amber-900">
+                  <p className="font-semibold">
+                    {eligible.unavailableSummary.reason ??
+                      "No eligible responders currently available"}
+                  </p>
+                  <p>
+                    Opted-in {eligible.unavailableSummary.optedIn} · online{" "}
+                    {eligible.unavailableSummary.online} · fresh GPS{" "}
+                    {eligible.unavailableSummary.freshGps} · busy{" "}
+                    {eligible.unavailableSummary.busy} · outside radius{" "}
+                    {eligible.unavailableSummary.outsideRadius}
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={closed || !!busy}
+                      onClick={() =>
+                        void runAction(
+                          "expand",
+                          () => expandSosSearch(incident.id),
+                          "Search radius expanded",
+                        )
+                      }
+                    >
+                      Expand search
+                    </Button>
+                    <Link href="/safety/responders">
+                      <Button size="sm" variant="ghost">
+                        Investigate responders
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              ) : null}
+
+              {eligible && eligible.eligible.length > 0 ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                    Eligible nearby ({eligible.eligible.length})
+                  </p>
+                  {eligible.eligible.slice(0, 6).map((r) => (
+                    <button
+                      key={r.pilotId}
+                      type="button"
+                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs ${
+                        assignPilotId === r.pilotId
+                          ? "border-flyt-purple bg-flyt-purple-soft/40"
+                          : "border-border hover:bg-muted/10"
+                      }`}
+                      onClick={() => setAssignPilotId(r.pilotId)}
+                      disabled={closed || !!busy}
+                    >
+                      <div>
+                        <p className="font-medium text-ink">{personName(r.pilot)}</p>
+                        <p className="text-muted">
+                          {r.distanceMeters != null ? `${r.distanceMeters} m` : "—"}
+                          {r.estimatedEtaSeconds
+                            ? ` · ETA ${Math.round(r.estimatedEtaSeconds / 60)}m`
+                            : ""}
+                          {r.locationFresh === false ? " · stale GPS" : ""}
+                        </p>
+                      </div>
+                      <ResponderStatusBadge status={r.opsStatus} />
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              <label className="flex items-center gap-2 text-xs text-muted">
+                <input
+                  type="checkbox"
+                  checked={showAllResponders}
+                  onChange={(e) => setShowAllResponders(e.target.checked)}
+                />
+                Show all opted-in responders (including ineligible)
+              </label>
+
               <Select
                 label="Responder"
                 value={assignPilotId}
                 onChange={(e) => setAssignPilotId(e.target.value)}
                 disabled={closed || !!busy}
               >
-                <option value="">Select opted-in responder…</option>
-                {responders.map((r) => (
-                  <option key={r.pilotId} value={r.pilotId}>
-                    {personName(r.pilot)} · {r.pilot.availability} · score{" "}
-                    {asNumber(r.reliabilityScore)?.toFixed(0) ?? "—"}
-                  </option>
-                ))}
+                <option value="">Select responder…</option>
+                {(showAllResponders ? responders : eligible?.eligible ?? responders.filter((r) => r.assignable !== false)).map(
+                  (r) => (
+                    <option key={r.pilotId} value={r.pilotId} disabled={r.assignable === false && !showAllResponders}>
+                      {personName(r.pilot)}
+                      {r.opsStatus ? ` · ${r.opsStatus}` : ` · ${r.pilot.availability}`}
+                      {r.distanceMeters != null ? ` · ${r.distanceMeters}m` : ""}
+                      {asNumber(r.reliabilityScore) != null
+                        ? ` · score ${asNumber(r.reliabilityScore)!.toFixed(0)}`
+                        : ""}
+                      {r.assignable === false ? " (not assignable)" : ""}
+                    </option>
+                  ),
+                )}
               </Select>
               <div className="grid grid-cols-2 gap-2">
                 <Button
@@ -683,6 +877,28 @@ export default function SosIncidentDetailPage() {
                   Reassign
                 </Button>
               </div>
+              {hasAssignment ? (
+                <Button
+                  variant="outline"
+                  disabled={closed || !!busy}
+                  onClick={() => {
+                    const reason = window.prompt("Cancel assignment reason (optional)") ?? undefined;
+                    void runAction(
+                      "cancel-responder",
+                      () => cancelSosResponder(incident.id, reason || undefined),
+                      "Responder assignment cancelled",
+                    );
+                  }}
+                >
+                  Cancel assignment
+                </Button>
+              ) : null}
+              <Link
+                href="/safety/responders"
+                className="block text-xs font-medium text-flyt-purple hover:underline"
+              >
+                Open SOS Responders roster
+              </Link>
             </CardBody>
           </Card>
 

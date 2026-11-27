@@ -19,9 +19,11 @@ type SortKey = keyof ZoneReportRow;
 export function ZoneReportTable({
   rows,
   periodLabel,
+  isDemo = false,
 }: {
   rows: ZoneReportRow[];
   periodLabel: string;
+  isDemo?: boolean;
 }) {
   const router = useRouter();
   const [q, setQ] = useState("");
@@ -146,7 +148,12 @@ export function ZoneReportTable({
           variant="ghost"
           onClick={(e) => {
             e.stopPropagation();
-            router.push(`/service-areas/hyderabad/zones/${r.id}`);
+            const id = String(r.id);
+            const href =
+              id.length > 20
+                ? `/analytics/zones/${encodeURIComponent(id)}`
+                : `/service-areas/hyderabad/zones/${id}`;
+            router.push(href);
           }}
         >
           <ExternalLink className="h-3.5 w-3.5" />
@@ -160,7 +167,11 @@ export function ZoneReportTable({
     <Card>
       <CardHeader
         title="Zone-wise ride report"
-        description={`Aggregate KPIs · ${periodLabel} · DEMO DATA`}
+        description={
+          isDemo
+            ? `Aggregate KPIs · ${periodLabel} · DEMO DATA`
+            : `Aggregate KPIs · ${periodLabel} · live backend`
+        }
         action={
           <Button
             size="sm"
@@ -231,7 +242,14 @@ export function ZoneReportTable({
       <DataTable
         columns={columns}
         rows={pageRows}
-        onRowClick={(r) => router.push(`/service-areas/hyderabad/zones/${r.id}`)}
+        onRowClick={(r) => {
+          const id = String(r.id);
+          const href =
+            id.length > 20
+              ? `/analytics/zones/${encodeURIComponent(id)}`
+              : `/service-areas/hyderabad/zones/${id}`;
+          router.push(href);
+        }}
         emptyTitle="No zones match filters"
         emptyDescription="Try clearing search or demand filters."
       />

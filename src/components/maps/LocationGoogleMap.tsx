@@ -1,7 +1,7 @@
 "use client";
 
 import { Map, Marker, Polyline } from "@vis.gl/react-google-maps";
-import { HYDERABAD_MAP_CENTER, isAdminMapsConfigured } from "@/config/maps";
+import { isAdminMapsConfigured } from "@/config/maps";
 import { GoogleMapsProvider } from "./GoogleMapsProvider";
 
 export type GoogleMapPin = {
@@ -19,9 +19,10 @@ function MapCanvas({
   trail?: Array<{ latitude: number; longitude: number }>;
   height?: number;
 }) {
+  // Empty pins: India midpoint fallback — never claim Hyderabad as a live location.
   const center = pins[0]
     ? { lat: pins[0].latitude, lng: pins[0].longitude }
-    : HYDERABAD_MAP_CENTER;
+    : { lat: 20.0, lng: 83.4 };
 
   return (
     <div className="overflow-hidden rounded-xl border border-border" style={{ height }}>

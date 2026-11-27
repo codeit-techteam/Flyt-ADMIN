@@ -114,7 +114,14 @@ export function OnboardingComparison({
           <button
             key={row.zoneId}
             type="button"
-            onClick={() => router.push(`/service-areas/hyderabad/zones/${row.zoneId}`)}
+            onClick={() => {
+              const id = String(row.zoneId);
+              const href =
+                id.length > 20
+                  ? `/analytics/zones/${encodeURIComponent(id)}`
+                  : `/service-areas/hyderabad/zones/${id}`;
+              router.push(href);
+            }}
             className="rounded-2xl border border-border bg-surface p-4 text-left shadow-[var(--shadow-card)] transition hover:border-flyt-purple/30 hover:shadow-[var(--shadow-overlay)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-flyt-purple"
           >
             <div className="flex items-center justify-between gap-2">

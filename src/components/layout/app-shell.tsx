@@ -2,6 +2,7 @@
 
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
+import { OpsCityProvider } from "@/lib/ops-city-context";
 import { DemoBanner } from "@/components/ui/demo-banner";
 import { env } from "@/config/env";
 import { clearSession, getSession } from "@/lib/auth";
@@ -44,13 +45,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen bg-ground">
-      <Sidebar open={drawerOpen} onClose={() => setDrawerOpen(false)} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <DemoBanner />
-        <Topbar onMenuClick={() => setDrawerOpen(true)} />
-        <main className="flex-1 p-4 lg:p-6">{children}</main>
+    <OpsCityProvider>
+      <div className="flex min-h-screen bg-ground">
+        <Sidebar open={drawerOpen} onClose={() => setDrawerOpen(false)} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <DemoBanner />
+          <Topbar onMenuClick={() => setDrawerOpen(true)} />
+          <main className="flex-1 p-4 lg:p-6">{children}</main>
+        </div>
       </div>
-    </div>
+    </OpsCityProvider>
   );
 }

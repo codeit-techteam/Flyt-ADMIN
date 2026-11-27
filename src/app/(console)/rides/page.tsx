@@ -20,6 +20,7 @@ import {
   rideStatusLabel,
   rideTone,
 } from "@/lib/status";
+import { useOpsCity } from "@/lib/ops-city-context";
 import { listRides } from "@/services/data";
 import type { Ride } from "@/types";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -27,6 +28,7 @@ import { Suspense, useEffect, useState } from "react";
 
 function RidesContent() {
   const router = useRouter();
+  const { cityId } = useOpsCity();
   const searchParams = useSearchParams();
   const [q, setQ] = useState(searchParams.get("q") ?? "");
   const [status, setStatus] = useState(searchParams.get("status") ?? "all");
@@ -41,11 +43,11 @@ function RidesContent() {
 
   useEffect(() => {
     setLoading(true);
-    listRides({ q, status, category, mode, zoneId, assignment, payment, rideType }).then((data) => {
+    listRides({ q, status, category, mode, zoneId, assignment, payment, rideType, cityId }).then((data) => {
       setRows(data);
       setLoading(false);
     });
-  }, [q, status, category, mode, zoneId, assignment, payment, rideType]);
+  }, [q, status, category, mode, zoneId, assignment, payment, rideType, cityId]);
 
   const resetFilters = () => {
     setQ("");
@@ -62,7 +64,9 @@ function RidesContent() {
     {
       key: "id",
       header: "Ride ID",
-      render: (r) => <span className="font-mono text-xs font-semibold">{r.id}</span>,
+      render: (r) => (
+        <span className="font-mono text-xs font-semibold">{r.rideNumber ?? r.id}</span>
+      ),
     },
     { key: "customer", header: "Customer", render: (r) => r.customerName },
     {
@@ -169,7 +173,7 @@ function RidesContent() {
             <option value="unassigned">Unassigned</option>
           </Select>
           <Select label="Zone" value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-            <option value={ALL_ZONES_ID}>All Hyderabad zones</option>
+            <option value={ALL_ZONES_ID}>All zones</option>
             {OPERATIONAL_ZONES.map((zone) => (
               <option key={zone.id} value={zone.id}>
                 {zone.name}

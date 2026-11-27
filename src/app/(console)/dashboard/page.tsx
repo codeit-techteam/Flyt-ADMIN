@@ -19,6 +19,8 @@ import { DATE_PRESET_LABELS, resolveDateRange } from "@/lib/date-range";
 import { formatInr, formatRelative } from "@/lib/format";
 import { summarizeRideActivity } from "@/lib/ride-activity";
 import { rideStatusLabel, rideTone, severityTone, verificationLabel, verificationTone } from "@/lib/status";
+import { OpsCitySelect } from "@/components/layout/ops-city-select";
+import { useOpsCity } from "@/lib/ops-city-context";
 import { getDashboard } from "@/services/data";
 import type { DateRangePreset, Pilot, Ride, SosIncident, Vehicle } from "@/types";
 import {
@@ -46,6 +48,7 @@ import { useEffect, useMemo, useState } from "react";
 
 export default function DashboardPage() {
   const router = useRouter();
+  const { cityId, label: cityLabel } = useOpsCity();
   const [loading, setLoading] = useState(true);
   const [activityLoading, setActivityLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +68,7 @@ export default function DashboardPage() {
     setActivityLoading(true);
     setError(null);
 
-    getDashboard({ period })
+    getDashboard({ period, cityId })
       .then((d) => {
         if (cancelled) return;
         setData(d);
@@ -82,7 +85,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [period]);
+  }, [period, cityId]);
 
   const peakHour = usePeakHour(data?.activity ?? []);
   const activitySummary = useMemo(
@@ -94,7 +97,11 @@ export default function DashboardPage() {
     {
       key: "id",
       header: "Ride",
-      render: (r) => <span className="font-mono text-xs font-semibold text-flyt-purple">{r.id}</span>,
+      render: (r) => (
+        <span className="font-mono text-xs font-semibold text-flyt-purple">
+          {r.rideNumber ?? r.id}
+        </span>
+      ),
     },
     {
       key: "route",
@@ -191,7 +198,7 @@ export default function DashboardPage() {
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium backdrop-blur">
                 <MapPin className="h-3 w-3" />
-                Hyderabad · Telangana
+                <OpsCitySelect />
               </span>
             </div>
             <h1 className="font-brand text-2xl font-bold tracking-tight sm:text-3xl">Operations dashboard</h1>
@@ -559,7 +566,7 @@ export default function DashboardPage() {
         <Card className="overflow-hidden xl:col-span-2">
           <CardHeader
             title="Recent rides"
-            description={`${data.recentRides.length} latest Hyderabad trips · click a row for details`}
+            description={`${data.recentRides.length} latest trips${cityLabel !== "All cities" ? ` · ${cityLabel}` : ""} · click a row for details`}
             action={
               <Link
                 href="/rides"
@@ -575,7 +582,7 @@ export default function DashboardPage() {
             rows={data.recentRides}
             onRowClick={(r) => router.push(`/rides/${r.id}`)}
             emptyTitle="No recent rides"
-            emptyDescription="Demo rides will appear here."
+            emptyDescription="No rides match the selected city and period."
           />
         </Card>
 
@@ -706,6 +713,9 @@ export default function DashboardPage() {
         <Card>
           <CardHeader title="Operational events" description="City-wide ops feed" />
           <CardBody>
+            {data.events.length === 0 ? (
+              <p className="text-sm text-muted">No recent operational events.</p>
+            ) : (
             <ol className="relative space-y-0 border-l border-border pl-4">
               {data.events.map((event, index) => (
                 <li key={event.id} className="relative pb-4 last:pb-0">
@@ -730,6 +740,7 @@ export default function DashboardPage() {
                 </li>
               ))}
             </ol>
+            )}
           </CardBody>
         </Card>
       </section>
@@ -744,7 +755,7 @@ export default function DashboardPage() {
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
             { href: "/live-operations?zone=all", label: "Live Operations", hint: "Active rides & SOS" },
-            { href: "/service-areas", label: "Service Areas", hint: "Hyderabad zones" },
+            { href: "/service-areas", label: "Service Areas", hint: "Operational zones" },
             { href: "/vehicles?verification=under_review", label: "Vehicle review", hint: "Fleet verification" },
             { href: "/analytics?zone=all", label: "Analytics", hint: "Zone reports" },
           ].map((item) => (

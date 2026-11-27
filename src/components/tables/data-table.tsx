@@ -16,15 +16,34 @@ export function DataTable<T extends { id: string }>({
   onRowClick,
   emptyTitle = "No results",
   emptyDescription,
+  emptyAction,
+  loading,
 }: {
   columns: Column<T>[];
   rows: T[];
   onRowClick?: (row: T) => void;
   emptyTitle?: string;
   emptyDescription?: string;
+  emptyAction?: React.ReactNode;
+  loading?: boolean;
 }) {
+  if (loading) {
+    return (
+      <div className="space-y-2 px-4 py-6">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className="h-10 animate-pulse rounded-lg bg-muted/20" />
+        ))}
+      </div>
+    );
+  }
+
   if (rows.length === 0) {
-    return <EmptyState title={emptyTitle} description={emptyDescription} />;
+    return (
+      <div>
+        <EmptyState title={emptyTitle} description={emptyDescription} />
+        {emptyAction ? <div className="pb-8">{emptyAction}</div> : null}
+      </div>
+    );
   }
 
   return (

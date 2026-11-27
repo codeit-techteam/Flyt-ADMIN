@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ALL_ZONES_ID, FEATURED_ZONES } from "@/config/zones";
 import { formatInr } from "@/lib/format";
 import { formatMetric, formatPct } from "@/lib/metrics";
+import { useOpsCity } from "@/lib/ops-city-context";
 import { getZoneAnalyticsBundle } from "@/services/zone-analytics";
 import type { ZoneAnalyticsBundle } from "@/types";
 import { ArrowRight, FlaskConical, MapPinned } from "lucide-react";
@@ -15,13 +16,14 @@ import { useEffect, useState } from "react";
 
 export function ZoneOpsSection() {
   const router = useRouter();
+  const { cityId, label: cityLabel } = useOpsCity();
   const [loading, setLoading] = useState(true);
   const [bundle, setBundle] = useState<ZoneAnalyticsBundle | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    getZoneAnalyticsBundle({ zoneId: ALL_ZONES_ID, preset: "today" })
+    getZoneAnalyticsBundle({ zoneId: ALL_ZONES_ID, preset: "today", opsCityId: cityId })
       .then((data) => {
         if (!cancelled) {
           setBundle(data);
@@ -37,7 +39,7 @@ export function ZoneOpsSection() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [cityId]);
 
   if (loading) {
     return (
@@ -63,6 +65,27 @@ export function ZoneOpsSection() {
   }
 
   const byZone = new Map(bundle.report.map((r) => [r.id, r]));
+  /** Live: show real backend zones. Demo: keep featured Hyderabad corridor cards. */
+  const zoneCards = !bundle.isDemo
+    ? bundle.report.slice(0, 8).map((row) => ({
+        id: row.id,
+        name: row.zone,
+        shortLabel: row.zone
+          .split(/\s+/)
+          .map((p) => p[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase(),
+        row,
+        href: `/analytics?zone=${encodeURIComponent(row.id)}`,
+      }))
+    : FEATURED_ZONES.map((zone) => ({
+        id: zone.id,
+        name: zone.name,
+        shortLabel: zone.shortLabel,
+        row: byZone.get(zone.id),
+        href: `/service-areas/hyderabad/zones/${zone.id}`,
+      }));
 
   return (
     <section className="space-y-4">
@@ -70,15 +93,22 @@ export function ZoneOpsSection() {
         <div>
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold text-ink">Zone-Wise Operations</h2>
-            <Badge tone="warning">
-              <span className="inline-flex items-center gap-1">
-                <FlaskConical className="h-3 w-3" />
-                DEMO DATA
-              </span>
-            </Badge>
+            {bundle.isDemo ? (
+              <Badge tone="warning">
+                <span className="inline-flex items-center gap-1">
+                  <FlaskConical className="h-3 w-3" />
+                  DEMO DATA
+                </span>
+              </Badge>
+            ) : null}
           </div>
           <p className="text-xs text-muted">
-            Hyderabad · featured corridors · all 19 zones in Service Areas
+            {cityLabel}
+            {bundle.isDemo
+              ? " · featured corridors · zones in Service Areas"
+              : zoneCards.length
+                ? ` · ${zoneCards.length} configured zone${zoneCards.length === 1 ? "" : "s"}`
+                : " · no configured zones for this city"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -106,14 +136,24 @@ export function ZoneOpsSection() {
         </div>
       </div>
 
+      {zoneCards.length === 0 ? (
+        <Card>
+          <CardBody>
+            <p className="text-sm text-muted">
+              No service zones configured for {cityLabel}. City snapshot below still reflects
+              ride activity for the selected city.
+            </p>
+          </CardBody>
+        </Card>
+      ) : (
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {FEATURED_ZONES.map((zone) => {
-          const row = byZone.get(zone.id);
+        {zoneCards.map((zone) => {
+          const row = zone.row;
           return (
             <button
               key={zone.id}
               type="button"
-              onClick={() => router.push(`/service-areas/hyderabad/zones/${zone.id}`)}
+              onClick={() => router.push(zone.href)}
               className="rounded-2xl border border-border bg-surface p-4 text-left shadow-[var(--shadow-card)] transition hover:-translate-y-0.5 hover:border-flyt-purple/30 hover:shadow-[var(--shadow-overlay)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-flyt-purple"
             >
               <div className="flex items-start justify-between gap-2">
@@ -154,10 +194,11 @@ export function ZoneOpsSection() {
           );
         })}
       </div>
+      )}
 
       <Card>
         <CardHeader
-          title="City snapshot · All Hyderabad Zones"
+          title={`City snapshot · ${cityLabel}`}
           description={`Completion ${formatPct(bundle.analytics.rides.completionRatePct)} · Pilot onboarding ${formatPct(bundle.analytics.pilots.completionRatePct)}`}
           action={
             <Link

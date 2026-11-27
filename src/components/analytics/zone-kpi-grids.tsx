@@ -22,7 +22,7 @@ import {
   Radio,
 } from "lucide-react";
 
-type ZoneScope = ZoneId | typeof ALL_ZONES_ID | undefined;
+type ZoneScope = ZoneId | typeof ALL_ZONES_ID | string | undefined;
 
 function zoneQuery(zoneId: ZoneScope, key: "zone" | "zoneId" = "zone") {
   if (!zoneId || zoneId === ALL_ZONES_ID) return "";

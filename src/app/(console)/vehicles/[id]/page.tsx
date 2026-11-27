@@ -223,7 +223,8 @@ export default function VehicleDetailPage() {
             {vehicle.make} {vehicle.model}
           </h1>
           <p className="mt-1 font-mono text-sm text-muted">
-            {vehicle.plate} · {vehicle.id} · {vehicle.year} · {vehicle.color}
+            {vehicle.plate} · {vehicle.vehicleNumber ?? vehicle.id.slice(0, 8)} · {vehicle.year} ·{" "}
+            {vehicle.color}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -254,7 +255,12 @@ export default function VehicleDetailPage() {
           </div>
           <CardBody className="space-y-5">
             <DetailGrid>
-              <DetailField label="Vehicle ID" value={vehicle.id} mono />
+              <DetailField
+                label="Vehicle ID"
+                value={vehicle.vehicleNumber ?? vehicle.id}
+                mono
+              />
+              <DetailField label="Internal UUID" value={vehicle.id} mono />
               <DetailField
                 label="RC / registration no."
                 value={onboardVehicle?.registrationNumber || vehicle.plate}
