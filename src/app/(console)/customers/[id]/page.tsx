@@ -26,10 +26,12 @@ import {
 } from "@/lib/status";
 import {
   getCustomerDetailBundle,
+  getCustomerMedia,
+  getStoredFileAccess,
   listTickets,
   setCustomerStatus,
 } from "@/services/data";
-import type { Customer, Ride, SosIncident, SupportTicket } from "@/types";
+import type { Customer, Ride, SosIncident, StoredFileRecord, SupportTicket } from "@/types";
 import { Dialog } from "@/components/ui/dialog";
 import {
   ArrowLeft,
@@ -59,6 +61,11 @@ export default function CustomerDetailPage() {
   const [statusReason, setStatusReason] = useState("");
   const [statusAction, setStatusAction] = useState<"SUSPENDED" | "ACTIVE" | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
+  const [media, setMedia] = useState<StoredFileRecord[]>([]);
+
+  useEffect(() => {
+    getCustomerMedia(params.id).then((m) => setMedia(m.files ?? [])).catch(() => setMedia([]));
+  }, [params.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -305,6 +312,36 @@ export default function CustomerDetailPage() {
           </CardBody>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader title="Profile picture & media" description="Authorized temporary links only (audit-logged). No permanent file URLs are stored in Admin." />
+        <CardBody>
+          {media.length === 0 ? (
+            <p className="text-sm text-muted">No uploaded media on secure storage yet. The profile card shows initials until the customer uploads a photo.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {media.map((file) => (
+                <button
+                  key={file.id}
+                  type="button"
+                  className="rounded-lg border border-border px-3 py-2 text-left text-xs font-semibold text-ink hover:border-flyt-purple/40"
+                  onClick={async () => {
+                    try {
+                      const access = await getStoredFileAccess(file.id);
+                      window.open(access.url, "_blank", "noopener,noreferrer");
+                    } catch (error) {
+                      push(error instanceof Error ? error.message : "Could not open file", "error");
+                    }
+                  }}
+                >
+                  {file.category.replace(/_/g, " ")} · {file.originalFileName}
+                  <span className="block font-normal text-muted">{file.uploadStatus} · {formatDate(file.createdAt)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </CardBody>
+      </Card>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi

@@ -187,7 +187,7 @@ function reportFromLiveRows(rows: LiveZoneRow[]): ZoneReportRow[] {
     const id = (isZoneId(slug) ? slug : row.zoneId) as ZoneId;
     return {
     id,
-    zone: row.name,
+    zone: row.name?.trim() || row.code?.trim() || "Zone",
     registeredCustomers: row.customers,
     customersOnboardedInPeriod: 0,
     registeredPilots: row.pilots,

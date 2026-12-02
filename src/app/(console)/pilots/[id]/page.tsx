@@ -24,13 +24,15 @@ import { DocumentReviewGrid } from "@/components/pilots/document-review-grid";
 import {
   approvePilot,
   getPilotDetailBundle,
+  getPilotMedia,
+  getStoredFileAccess,
   getVehicle,
   listTickets,
   rejectPilot,
   reviewPilotDocument,
   setPilotStatus,
 } from "@/services/data";
-import type { Pilot, Ride, SupportTicket, Vehicle, VerificationStatus } from "@/types";
+import type { Pilot, Ride, StoredFileRecord, SupportTicket, Vehicle, VerificationStatus } from "@/types";
 import {
   ArrowLeft,
   BadgeCheck,
@@ -61,11 +63,13 @@ export default function PilotDetailPage() {
   const [confirm, setConfirm] = useState<VerificationStatus | null>(null);
   const [reviewingDocId, setReviewingDocId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [vehiclePhotos, setVehiclePhotos] = useState<StoredFileRecord[]>([]);
 
   const loadBundle = useCallback(async () => {
     const bundle = await getPilotDetailBundle(params.id);
     setPilot(bundle.pilot);
     setRides(bundle.rides);
+    getPilotMedia(params.id).then((m) => setVehiclePhotos(m.vehiclePhotos ?? [])).catch(() => setVehiclePhotos([]));
     if (bundle.pilot?.vehicleId) {
       setVehicle(await getVehicle(bundle.pilot.vehicleId));
     } else {
@@ -619,8 +623,8 @@ export default function PilotDetailPage() {
 
         <Card className="lg:col-span-3">
           <CardHeader
-            title="Document review"
-            description="Documents submitted from the Pilot app onboarding flow."
+            title="Documents & Media"
+            description="Secure previews use temporary authorized links (audit-logged). Verify/Reject records who decided and why."
           />
           <CardBody>
             {onboarding.documents.length === 0 ? (
@@ -657,6 +661,31 @@ export default function PilotDetailPage() {
                 }}
               />
             )}
+            {vehiclePhotos.length > 0 ? (
+              <div className="mt-5 border-t border-border pt-4">
+                <p className="mb-2 text-sm font-semibold text-ink">Vehicle photographs</p>
+                <div className="flex flex-wrap gap-2">
+                  {vehiclePhotos.map((photo) => (
+                    <button
+                      key={photo.id}
+                      type="button"
+                      className="rounded-lg border border-border px-3 py-2 text-xs font-semibold text-ink hover:border-flyt-purple/40"
+                      onClick={async () => {
+                        try {
+                          const access = await getStoredFileAccess(photo.id);
+                          window.open(access.url, "_blank", "noopener,noreferrer");
+                        } catch (error) {
+                          push(error instanceof Error ? error.message : "Could not open vehicle photo", "error");
+                        }
+                      }}
+                    >
+                      {photo.documentType ?? "Vehicle photo"} · {photo.originalFileName}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-[11px] text-muted">Opens a temporary authorized link; access is audit-logged.</p>
+              </div>
+            ) : null}
           </CardBody>
         </Card>
 

@@ -16,6 +16,7 @@ import { env } from "@/config/env";
 import { FLYT_CITIES, FLYT_CITY_IDS, type FlytCityId } from "@/config/cities";
 import { RIDE_CATEGORY_ORDER, rideCategoryLabel } from "@/config/ride-categories";
 import { formatDateTime, formatInr, formatRelative } from "@/lib/format";
+import { ServiceCataloguePanel } from "@/components/pricing/service-catalogue-panel";
 import { getDataMode, listPromos } from "@/services/data";
 import {
   createPricingConfiguration,
@@ -470,6 +471,8 @@ export default function PricingPage() {
           </div>
         }
       />
+
+      {live ? <ServiceCataloguePanel onChanged={() => void load()} /> : null}
 
       {error ? (
         <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">

@@ -151,12 +151,30 @@ export type PilotDocumentRecord = {
   type: PilotDocumentTypeId;
   status: PilotDocumentStatus;
   fileName?: string;
+  mimeType?: string;
   uploadedAt?: string;
   expiryDate?: string;
   rejectionReason?: string;
-  /** Relative `/uploads/...` or absolute URL for authorized preview. */
+  reviewedAt?: string;
+  /** Legacy relative path only for pre-Azure local files. Azure files use the audited access endpoint. */
   viewPath?: string | null;
   hasFile?: boolean;
+  /** Azure StoredFile id — preview/download goes through a short-lived SAS, never a permanent URL. */
+  storedFileId?: string | null;
+};
+
+export type StoredFileRecord = {
+  id: string;
+  category: string;
+  documentType?: string | null;
+  originalFileName: string;
+  mimeType: string;
+  fileSize?: number | null;
+  uploadStatus: string;
+  verificationStatus?: string | null;
+  uploadedAt?: string | null;
+  rejectionReason?: string | null;
+  createdAt: string;
 };
 
 export type PilotDrivingLicence = {

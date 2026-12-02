@@ -624,11 +624,14 @@ function mapLivePilotDocument(doc: {
   type?: string;
   status?: string;
   fileName?: string | null;
+  mimeType?: string | null;
   createdAt?: string;
   expiresAt?: string | null;
+  reviewedAt?: string | null;
   rejectionReason?: string | null;
   viewPath?: string | null;
   hasFile?: boolean;
+  storedFileId?: string | null;
 }): import("@/types").PilotDocumentRecord {
   const typeRaw = (doc.type ?? "OTHER").toUpperCase();
   const typeMap: Record<string, import("@/types").PilotDocumentTypeId> = {
@@ -653,12 +656,50 @@ function mapLivePilotDocument(doc: {
     type: typeMap[typeRaw] ?? "other",
     status,
     fileName: doc.fileName ?? undefined,
+    mimeType: doc.mimeType ?? undefined,
     uploadedAt: doc.createdAt,
     expiryDate: doc.expiresAt ?? undefined,
+    reviewedAt: doc.reviewedAt ?? undefined,
     rejectionReason: doc.rejectionReason ?? undefined,
     viewPath: doc.viewPath,
     hasFile: doc.hasFile,
+    storedFileId: doc.storedFileId ?? null,
   };
+}
+
+/** Authorized, audited access to a pilot document — returns a short-lived SAS URL (Azure) or legacy path. */
+export async function getPilotDocumentAccess(pilotId: string, documentId: string) {
+  if (!isLiveAdminDataEnabled()) throw new ApiError("Document preview requires live backend mode", 400, "DEMO_ONLY");
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest<{ url?: string; accessUrl?: string; viewPath?: string | null; mimeType?: string; fileName?: string; expiresInSeconds?: number }>(
+    `/admin/pilots/${pilotId}/documents/${documentId}`,
+  );
+}
+
+/** Short-lived read URL for any StoredFile (customer media / vehicle photos), after admin authorization. */
+export async function getStoredFileAccess(fileId: string, purpose: "view" | "download" = "view") {
+  if (!isLiveAdminDataEnabled()) throw new ApiError("File preview requires live backend mode", 400, "DEMO_ONLY");
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest<{ url: string; expiresInSeconds: number; mimeType: string; fileName: string }>(
+    `/storage/files/${fileId}/access?purpose=${purpose}`,
+  );
+}
+
+export async function getCustomerMedia(customerId: string) {
+  if (!isLiveAdminDataEnabled()) throw new ApiError("Customer media requires live backend mode", 400, "DEMO_ONLY");
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest<{ customerId: string; files: import("@/types").StoredFileRecord[] }>(
+    `/admin/customers/${customerId}/media`,
+  );
+}
+
+export async function getPilotMedia(pilotId: string) {
+  if (!isLiveAdminDataEnabled()) throw new ApiError("Pilot media requires live backend mode", 400, "DEMO_ONLY");
+  const { apiRequest } = await import("@/lib/api-client");
+  return apiRequest<{
+    documents: Array<{ id: string; storedFileId?: string | null; type: string; status: string; fileName: string; mimeType: string; uploadedAt: string; rejectionReason?: string | null }>;
+    vehiclePhotos: import("@/types").StoredFileRecord[];
+  }>(`/admin/pilots/${pilotId}/documents`);
 }
 
 export async function getPilotDetailBundle(id: string) {
@@ -672,11 +713,14 @@ export async function getPilotDetailBundle(id: string) {
         type?: string;
         status?: string;
         fileName?: string | null;
+        mimeType?: string | null;
         createdAt?: string;
         expiresAt?: string | null;
+        reviewedAt?: string | null;
         rejectionReason?: string | null;
         viewPath?: string | null;
         hasFile?: boolean;
+        storedFileId?: string | null;
       }>;
       vehicles?: unknown[];
       location?: unknown;
@@ -921,7 +965,7 @@ export async function globalSearch(query: string): Promise<GlobalSearchHit[]> {
         id: r.id,
         type: "ride",
         title: r.id,
-        subtitle: `${r.customerName} · ${r.pickup.split(",")[0]} → ${r.destination.split(",")[0]}`,
+        subtitle: `${r.customerName} · ${(r.pickup ?? "Pickup").split(",")[0]} → ${(r.destination ?? "Drop").split(",")[0]}`,
         href: `/rides/${r.id}`,
       });
     }

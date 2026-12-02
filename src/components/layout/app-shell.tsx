@@ -30,9 +30,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     setReady(true);
     if (env.hasBackend && !env.demoMode && getStoredAccessToken()) {
-      void import("@/lib/admin-socket").then(({ connectAdminSocket }) => {
-        connectAdminSocket();
-      });
+      void import("@/lib/admin-socket")
+        .then(({ connectAdminSocket }) => {
+          connectAdminSocket();
+        })
+        .catch(() => {
+          // Socket is optional for console rendering — never crash the shell.
+        });
     }
   }, [pathname, router]);
 

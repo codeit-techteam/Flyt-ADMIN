@@ -288,6 +288,61 @@ export async function createPricingConfiguration(input: {
   });
 }
 
+export type ServiceCatalogue = {
+  serviceCategories: Array<{
+    id: string;
+    code: string;
+    name: string;
+    description: string | null;
+    vehicleCategoryId: string;
+    vehicleCategoryCode: string;
+    capacity: number;
+    isActive: boolean;
+    activePricingCount: number;
+    bookable: boolean;
+  }>;
+  vehicleCategories: Array<{
+    id: string;
+    code: string;
+    name: string;
+    description: string | null;
+    capacity: number;
+    isActive: boolean;
+    sortOrder: number;
+  }>;
+};
+
+export async function getServiceCatalogue(): Promise<ServiceCatalogue> {
+  if (!isLive()) return { serviceCategories: [], vehicleCategories: [] };
+  return apiRequest<ServiceCatalogue>("/admin/service-categories");
+}
+
+export async function createVehicleCategory(input: {
+  code: string;
+  name: string;
+  description?: string;
+  capacity: number;
+  sortOrder?: number;
+}) {
+  if (!isLive()) throw new Error("Live backend required");
+  return apiRequest("/admin/service-categories/vehicle-categories", { method: "POST", body: input });
+}
+
+export async function createServiceCategory(input: {
+  code: string;
+  name: string;
+  description?: string;
+  vehicleCategoryId: string;
+}) {
+  if (!isLive()) throw new Error("Live backend required");
+  return apiRequest("/admin/service-categories", { method: "POST", body: input });
+}
+
+export async function setServiceCategoryActive(id: string, isActive: boolean) {
+  if (!isLive()) throw new Error("Live backend required");
+  return apiRequest(`/admin/service-categories/${id}`, { method: "PATCH", body: { isActive } });
+}
+
 export async function duplicatePricingConfiguration(configId: string): Promise<PricingConfigRow> {
   if (!isLive()) throw new Error("Live backend required");
   return apiRequest<PricingConfigRow>(`/admin/pricing-configurations/${configId}/duplicate`, {

@@ -67,18 +67,21 @@ export function ZoneOpsSection() {
   const byZone = new Map(bundle.report.map((r) => [r.id, r]));
   /** Live: show real backend zones. Demo: keep featured Hyderabad corridor cards. */
   const zoneCards = !bundle.isDemo
-    ? bundle.report.slice(0, 8).map((row) => ({
-        id: row.id,
-        name: row.zone,
-        shortLabel: row.zone
-          .split(/\s+/)
-          .map((p) => p[0])
-          .join("")
-          .slice(0, 2)
-          .toUpperCase(),
-        row,
-        href: `/analytics?zone=${encodeURIComponent(row.id)}`,
-      }))
+    ? bundle.report.slice(0, 8).map((row) => {
+        const name = (row.zone ?? "Zone").trim() || "Zone";
+        return {
+          id: row.id,
+          name,
+          shortLabel: name
+            .split(/\s+/)
+            .map((p) => p[0])
+            .join("")
+            .slice(0, 2)
+            .toUpperCase(),
+          row,
+          href: `/analytics?zone=${encodeURIComponent(row.id)}`,
+        };
+      })
     : FEATURED_ZONES.map((zone) => ({
         id: zone.id,
         name: zone.name,

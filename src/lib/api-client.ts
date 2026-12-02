@@ -21,6 +21,18 @@ type Envelope<T> = {
 const TOKEN_KEY = "flyt-admin-access-token";
 const REFRESH_KEY = "flyt-admin-refresh-token";
 
+/**
+ * SECURITY — migration required (do not treat this as the long-term design):
+ * Admin access/refresh tokens currently live in localStorage, so any XSS in
+ * the console can exfiltrate a long-lived refresh token. The production
+ * target is: backend issues the refresh token as an httpOnly, Secure,
+ * SameSite cookie scoped to the Admin origin, the access token stays in
+ * memory only, and CORS uses credentials for the Admin domain. That change
+ * needs a coordinated backend auth release (new cookie endpoints + CSRF
+ * protection) and must not be faked client-side. Until then, CSP headers in
+ * next.config.ts and short access-token lifetimes are the mitigations.
+ */
+
 export function getStoredAccessToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.localStorage.getItem(TOKEN_KEY);

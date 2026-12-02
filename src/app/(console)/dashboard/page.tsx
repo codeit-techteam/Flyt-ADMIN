@@ -110,7 +110,7 @@ export default function DashboardPage() {
         <div className="max-w-[220px]">
           <p className="truncate text-sm font-medium text-ink">{r.customerName}</p>
           <p className="truncate text-xs text-muted">
-            {r.pickup.split(",")[0]} → {r.destination.split(",")[0]}
+            {(r.pickup ?? "Pickup").split(",")[0]} → {(r.destination ?? "Drop").split(",")[0]}
           </p>
         </div>
       ),
@@ -643,7 +643,7 @@ export default function DashboardPage() {
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-flyt-purple text-[11px] font-bold text-white">
-                      {pilot.name
+                      {(pilot.name ?? "P")
                         .split(" ")
                         .map((p) => p[0])
                         .slice(0, 2)

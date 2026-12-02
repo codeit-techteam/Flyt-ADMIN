@@ -37,7 +37,7 @@ export function getAdminSocket(): Socket | null {
 export function connectAdminSocket(): Socket | null {
   if (typeof window === "undefined") return null;
   const token = getStoredAccessToken();
-  const url = apiConfig.socketUrl;
+  const url = typeof apiConfig.socketUrl === "string" ? apiConfig.socketUrl.trim() : "";
   if (!token || !url) {
     setStatus("disconnected");
     return null;
@@ -51,24 +51,30 @@ export function connectAdminSocket(): Socket | null {
     return socket;
   }
 
-  setStatus("connecting");
-  socket = io(url, {
-    transports: ["websocket", "polling"],
-    auth: { token },
-    autoConnect: true,
-    reconnection: true,
-    reconnectionAttempts: 20,
-    reconnectionDelay: 1000,
-    reconnectionDelayMax: 10_000,
-  });
+  try {
+    setStatus("connecting");
+    socket = io(url, {
+      transports: ["websocket", "polling"],
+      auth: { token },
+      autoConnect: true,
+      reconnection: true,
+      reconnectionAttempts: 20,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 10_000,
+    });
 
-  socket.on("connect", () => setStatus("connected"));
-  socket.on("disconnect", () => setStatus("disconnected"));
-  socket.on("connect_error", () => setStatus("error"));
-  // After reconnect, listeners that registered soft-refresh will re-sync via
-  // their own handlers; expose status so Live Ops can also re-fetch.
+    socket.on("connect", () => setStatus("connected"));
+    socket.on("disconnect", () => setStatus("disconnected"));
+    socket.on("connect_error", () => setStatus("error"));
+    // After reconnect, listeners that registered soft-refresh will re-sync via
+    // their own handlers; expose status so Live Ops can also re-fetch.
 
-  return socket;
+    return socket;
+  } catch {
+    socket = null;
+    setStatus("error");
+    return null;
+  }
 }
 
 /** True only when the socket has an active connected transport. */

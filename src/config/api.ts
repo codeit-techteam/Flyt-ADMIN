@@ -19,3 +19,13 @@ export const apiConfig = {
 export function isLiveApiConfigured(): boolean {
   return Boolean(apiConfig.baseUrl);
 }
+
+// Fail loudly (not silently demo) when a production build was produced
+// without the Azure API URL — NEXT_PUBLIC_* vars are inlined at build time.
+if (process.env.NODE_ENV === "production" && !apiRoot) {
+  console.error(
+    "[flyt-admin] NEXT_PUBLIC_API_BASE_URL is not set for this production build. " +
+      "Rebuild with the Azure API URL (see .env.example). The console will show " +
+      "NOT_CONFIGURED errors instead of demo data.",
+  );
+}
