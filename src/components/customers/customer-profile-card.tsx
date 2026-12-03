@@ -88,6 +88,21 @@ export function CustomerProfileCard({
             <span className="absolute inset-0 flex items-center justify-center text-lg font-bold tracking-wide text-white">
               {initials(customer.name)}
             </span>
+            {customer.avatarUrl ? (
+              // Backend returns a short-lived authorized URL. Plain <img> (not
+              // next/image) because the SAS host/query changes per request.
+              // On error (e.g. expired link) hide the img so initials show.
+              <img
+                src={customer.avatarUrl}
+                alt=""
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 h-full w-full object-cover"
+                onError={(event) => {
+                  event.currentTarget.style.display = "none";
+                }}
+              />
+            ) : null}
             <UserRound className="sr-only h-8 w-8" />
           </div>
           <div className="min-w-0 space-y-0.5">

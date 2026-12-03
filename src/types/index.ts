@@ -112,6 +112,8 @@ export type Customer = {
   name: string;
   email: string;
   phone: string;
+  /** Short-lived authorized profile photo URL from the backend; null → initials. */
+  avatarUrl?: string | null;
   city: string;
   /** Home / primary operational zone when known. */
   zoneId: ZoneId | null;

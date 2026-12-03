@@ -60,6 +60,8 @@ type BackendCustomer = {
   firstName?: string | null;
   lastName?: string | null;
   email?: string | null;
+  /** Resolved short-lived profile photo URL (backend resolves the storage key). */
+  avatarUrl?: string | null;
   createdAt?: string;
   user?: { phone?: string | null; status?: string | null; email?: string | null } | null;
   stats?: {
@@ -356,6 +358,7 @@ export function mapBackendCustomer(row: BackendCustomer): Customer {
     customerNumber: row.customerNumber ?? undefined,
     name: personName(row.firstName, row.lastName, "Customer"),
     email: row.email ?? row.user?.email ?? "",
+    avatarUrl: row.avatarUrl ?? null,
     phone: row.user?.phone ?? "",
     city: "Unknown location",
     zoneId: null,
