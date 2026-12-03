@@ -1,5 +1,6 @@
 "use client";
 
+import { AzureStatusTrack } from "@/components/layout/azure-status-track";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -206,6 +207,10 @@ function LoginForm() {
               </p>
             </div>
           </div>
+
+          {/* Azure Backend / DB / Storage track — live before sign-in so a
+              network error can be told apart from an Azure outage. */}
+          <AzureStatusTrack variant="compact" className="mt-4 shadow-[var(--shadow-card)]" />
         </div>
       </div>
     </div>

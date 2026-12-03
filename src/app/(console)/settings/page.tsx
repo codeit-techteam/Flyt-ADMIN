@@ -1,5 +1,6 @@
 "use client";
 
+import { AzureStatusTrack } from "@/components/layout/azure-status-track";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -198,6 +199,8 @@ export default function SettingsPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Settings" description="Platform configuration and integration health." />
+      {/* Azure platform track: Backend / DB / Storage / Redis / Queues (live /health). */}
+      <AzureStatusTrack variant="full" />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader title="General" />

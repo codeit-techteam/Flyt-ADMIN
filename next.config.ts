@@ -50,6 +50,22 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
+  /**
+   * Same-origin proxy to the Azure backend. Production CORS_ORIGINS only
+   * allows https://admin.flyt.com (localhost is rejected by design), so a
+   * browser on http://localhost:3000 can never call flyt-api directly —
+   * it fails as "Network request failed". With NEXT_PUBLIC_API_PROXY=true
+   * (see .env.local) the browser calls this app's own origin and Next
+   * forwards server-side to Azure; no CORS is involved. Harmless in
+   * production, where the proxy flag is off and these paths are unused.
+   */
+  async rewrites() {
+    return [
+      { source: "/api/v1/:path*", destination: `${AZURE_API_ORIGIN}/api/v1/:path*` },
+      { source: "/api/azure-health", destination: `${AZURE_API_ORIGIN}/health` },
+      { source: "/socket.io/:path*", destination: `${AZURE_API_ORIGIN}/socket.io/:path*` },
+    ];
+  },
 };
 
 export default nextConfig;

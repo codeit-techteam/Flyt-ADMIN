@@ -142,7 +142,16 @@ export async function apiRequest<T>(
     });
   } catch {
     clearTimeout(timer);
-    throw new ApiError("Network request failed", 0, "NETWORK");
+    // Fetch only throws here on network/CORS/abort — the Azure backend
+    // never answered. Point at the usual cause (see docs/AZURE.md): a
+    // localhost origin calling Azure directly is blocked by CORS.
+    throw new ApiError(
+      apiConfig.useProxy
+        ? "Network request failed — the Azure backend did not respond (check the Azure track below and your connection)"
+        : "Network request failed — cannot reach the Azure backend (if running locally, enable NEXT_PUBLIC_API_PROXY=true; see docs/AZURE.md)",
+      0,
+      "NETWORK",
+    );
   } finally {
     clearTimeout(timer);
   }
