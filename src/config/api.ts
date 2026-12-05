@@ -1,17 +1,16 @@
 /**
  * Central API / Socket configuration for FLYT-ADMIN.
  *
- * Two ways to reach the Azure backend (flyt-api):
- * 1. Direct (production): NEXT_PUBLIC_API_URL = https://<flyt-api>/api/v1.
- *    Works only from origins in the backend's CORS_ORIGINS
- *    (https://admin.flyt.com) — production CORS rejects localhost.
- * 2. Same-origin proxy (local dev): NEXT_PUBLIC_API_PROXY=true makes the
- *    browser call this Next app's own /api/v1, which next.config.ts
- *    rewrites to Azure server-side. No CORS, no "Network request failed"
- *    when running `next dev` on localhost against the live Azure API.
+ * Browser traffic always uses the same-origin Next rewrite proxy
+ * (`next.config.ts` → Azure flyt-api). Azure production CORS_ORIGINS only
+ * allows https://admin.flyt.com, so localhost and *.vercel.app cannot call
+ * flyt-api directly — that surfaces as "Network request failed".
+ *
+ * NEXT_PUBLIC_API_URL / SOCKET_URL remain useful for docs and non-proxy
+ * tooling; rewrites hardcode the Azure origin server-side.
  */
 
-const useProxy = process.env.NEXT_PUBLIC_API_PROXY === "true";
+const useProxy = true;
 
 const raw =
   (process.env.NEXT_PUBLIC_API_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? '').trim() ||
